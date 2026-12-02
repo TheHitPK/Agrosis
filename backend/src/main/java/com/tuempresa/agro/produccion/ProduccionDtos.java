@@ -1,0 +1,139 @@
+package com.tuempresa.agro.produccion;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
+
+public final class ProduccionDtos {
+
+    private ProduccionDtos() {
+    }
+
+    // ---------- Catálogos ----------
+    public record EspecieDto(Short id, String codigo, String nombre, boolean manejoIndividual, boolean manejoLote) {
+        static EspecieDto de(Especie e) {
+            return new EspecieDto(e.getId(), e.getCodigo(), e.getNombre(), e.isManejoIndividual(), e.isManejoLote());
+        }
+    }
+
+    public record RazaDto(Integer id, String nombre, boolean propia) {
+        static RazaDto de(Raza r) {
+            return r == null ? null : new RazaDto(r.getId(), r.getNombre(), r.getClienteId() != null);
+        }
+    }
+
+    // ---------- Rodeos ----------
+    public record RodeoRequest(
+            @NotBlank @Size(max = 100) String nombre,
+            @NotNull Rodeo.Proposito proposito,
+            Short especieId) {
+    }
+
+    public record RodeoDto(UUID id, String nombre, Rodeo.Proposito proposito, Short especieId) {
+        static RodeoDto de(Rodeo r) {
+            return r == null ? null : new RodeoDto(r.getId(), r.getNombre(), r.getProposito(), r.getEspecieId());
+        }
+    }
+
+    // ---------- Animales ----------
+    public record AnimalRequest(
+            @NotBlank @Size(max = 40) String identificacion,
+            @Size(max = 80) String nombre,
+            @NotNull Animal.Sexo sexo,
+            Short especieId,
+            Integer razaId,
+            LocalDate fechaNacimiento,
+            @NotNull Animal.Origen origen,
+            UUID rodeoId,
+            UUID madreId,
+            /** Fecha del ingreso (compra / inventario inicial). Por defecto, ahora. */
+            Instant fechaIngreso,
+            @Positive @DecimalMax("2500") BigDecimal pesoKg,
+            @Size(max = 2000) String observacion,
+            /** Solo hembras compradas o de inventario inicial: partos antes de llegar a la finca. */
+            @PositiveOrZero @Max(25) Integer partosPrevios) {
+    }
+
+    public record AnimalRef(UUID id, String identificacion, String nombre) {
+        static AnimalRef de(Animal a) {
+            return a == null ? null : new AnimalRef(a.getId(), a.getIdentificacion(), a.getNombre());
+        }
+    }
+
+    public record AnimalResumen(
+            UUID id,
+            UUID establecimientoId,
+            String identificacion,
+            String nombre,
+            Animal.Sexo sexo,
+            Short especieId,
+            RazaDto raza,
+            CategoriaBovina categoria,
+            String categoriaEtiqueta,
+            Integer edadMeses,
+            RodeoDto rodeo,
+            Animal.Estado estado,
+            BigDecimal pesoActualKg,
+            Instant fechaUltimoPeso,
+            Animal.EstadoReproductivo estadoReproductivo) {
+    }
+
+    public record EventoDto(
+            UUID id,
+            Instant fecha,
+            EventoAnimal.Tipo tipo,
+            BigDecimal pesoKg,
+            Map<String, Object> datos,
+            String observacion,
+            boolean anulado,
+            Instant registradoEn) {
+    }
+
+    public record AnimalDetalle(
+            AnimalResumen animal,
+            LocalDate fechaNacimiento,
+            Animal.Origen origen,
+            AnimalRef madre,
+            List<AnimalRef> crias,
+            int numeroPartos,
+            Instant fechaUltimoParto,
+            boolean destetado,
+            Instant fechaBaja,
+            /** Ganancia diaria de peso entre las dos últimas pesadas (kg/día). */
+            BigDecimal gdpKgDia,
+            UUID qrToken,
+            List<EventoDto> eventos) {
+    }
+
+    // ---------- Eventos ----------
+    public record CriaRequest(
+            @NotBlank @Size(max = 40) String identificacion,
+            @NotNull Animal.Sexo sexo,
+            Integer razaId,
+            @Positive @DecimalMax("120") BigDecimal pesoKg) {
+    }
+
+    public record EventoRequest(
+            /** Opcional: lo genera la app offline para que reintentar no duplique. */
+            UUID id,
+            @NotNull EventoAnimal.Tipo tipo,
+            Instant fecha,
+            @Positive @DecimalMax("2500") BigDecimal pesoKg,
+            Map<String, Object> datos,
+            @Size(max = 2000) String observacion,
+            /** Solo PARTO: registra también a la cría como animal nuevo. */
+            @Valid CriaRequest cria) {
+    }
+}

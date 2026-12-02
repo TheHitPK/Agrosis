@@ -13,6 +13,8 @@ public interface EstablecimientoRepository extends JpaRepository<Establecimiento
     @EntityGraph(attributePaths = "tipoBioma")
     List<Establecimiento> findByClienteIdOrderByNombre(UUID clienteId);
 
+    boolean existsByIdAndClienteId(UUID id, UUID clienteId);
+
     /** Solo los asignados al usuario (roles OPERADOR / CONSULTA). */
     @EntityGraph(attributePaths = "tipoBioma")
     @Query("""
