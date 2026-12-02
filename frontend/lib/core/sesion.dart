@@ -16,6 +16,9 @@ enum Rol {
   static Rol desde(String codigo) => Rol.values.firstWhere((r) => r.codigo == codigo);
 
   bool get gestionaEstablecimientos => this == Rol.admin || this == Rol.gerente;
+
+  /// CONSULTA es solo lectura.
+  bool get puedeEscribir => this != Rol.consulta;
 }
 
 class Perfil {

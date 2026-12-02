@@ -1,3 +1,5 @@
+import '../../ui/componentes.dart';
+
 class TipoBioma {
   const TipoBioma(this.id, this.nombre);
 
@@ -50,12 +52,5 @@ const estadosVenezuela = [
   'Yaracuy', 'Zulia', 'Dependencias Federales',
 ];
 
-/// 1500.5 -> "1.500,5" (formato venezolano, sin depender de intl).
-String formatearHa(double v) {
-  final entero = v.truncate();
-  final decimales = ((v - entero) * 100).round();
-  final miles = entero.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => '.');
-  if (decimales == 0) return '$miles ha';
-  final dec = decimales % 10 == 0 ? '${decimales ~/ 10}' : decimales.toString().padLeft(2, '0');
-  return '$miles,$dec ha';
-}
+/// 1500.5 -> "1.500,5 ha"
+String formatearHa(double v) => '${formatearNumero(v, decimales: 2)} ha';

@@ -1,0 +1,319 @@
+import 'package:flutter/material.dart';
+
+import '../../core/api.dart';
+import '../../core/sesion.dart';
+import '../../ui/componentes.dart';
+import '../../ui/tema.dart';
+import '../../ui/vidrio.dart';
+import '../establecimientos/establecimiento.dart';
+import 'animal_page.dart';
+import 'modelos.dart';
+import 'nuevo_animal_sheet.dart';
+
+/// Detalle de un establecimiento: resumen del hato y lista de animales.
+class EstablecimientoPage extends StatefulWidget {
+  const EstablecimientoPage({super.key, required this.sesion, required this.establecimiento});
+
+  final Sesion sesion;
+  final Establecimiento establecimiento;
+
+  @override
+  State<EstablecimientoPage> createState() => _EstablecimientoPageState();
+}
+
+class _EstablecimientoPageState extends State<EstablecimientoPage> {
+  late Future<List<Animal>> _carga = _cargar();
+  final _busqueda = TextEditingController();
+  String _texto = '';
+  String? _categoria;
+  bool _incluirBajas = false;
+
+  String get _ruta => '/api/establecimientos/${widget.establecimiento.id}';
+
+  Future<List<Animal>> _cargar() async {
+    final datos = await widget.sesion.api.get('$_ruta/animales?incluirBajas=$_incluirBajas') as List<dynamic>;
+    return datos.map((a) => Animal.desdeJson(a as Map<String, dynamic>)).toList();
+  }
+
+  Future<void> _recargar() async {
+    final f = _cargar();
+    setState(() => _carga = f);
+    await f.catchError((_) => <Animal>[]);
+  }
+
+  @override
+  void dispose() {
+    _busqueda.dispose();
+    super.dispose();
+  }
+
+  Future<void> _nuevo() async {
+    final creado = await mostrarNuevoAnimal(
+      context,
+      api: widget.sesion.api,
+      establecimientoId: widget.establecimiento.id,
+      puedeCrearRodeos: widget.sesion.perfil!.rol.gestionaEstablecimientos,
+    );
+    if (creado == null || !mounted) return;
+    _recargar();
+    _abrir(creado.animal.id);
+  }
+
+  Future<void> _abrir(String animalId) async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => AnimalPage(sesion: widget.sesion, animalId: animalId, establecimiento: widget.establecimiento),
+    ));
+    if (mounted) _recargar(); // los eventos registrados cambian peso, categoría, etc.
+  }
+
+  List<Animal> _filtrar(List<Animal> todos) {
+    final q = _texto.trim().toLowerCase();
+    return todos.where((a) {
+      if (_categoria != null && a.categoria != _categoria) return false;
+      if (q.isEmpty) return true;
+      return a.identificacion.toLowerCase().contains(q) || (a.nombre?.toLowerCase().contains(q) ?? false);
+    }).toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final puedeEscribir = widget.sesion.perfil!.rol.puedeEscribir;
+    return PantallaHierbas(
+      titulo: widget.establecimiento.nombre,
+      subtitulo: widget.establecimiento.ubicacionTexto,
+      acciones: [
+        IconButton(
+          tooltip: _incluirBajas ? 'Ocultar vendidos y muertos' : 'Mostrar vendidos y muertos',
+          isSelected: _incluirBajas,
+          icon: const Icon(Icons.history_toggle_off_rounded),
+          selectedIcon: const Icon(Icons.history_rounded),
+          onPressed: () {
+            setState(() => _incluirBajas = !_incluirBajas);
+            _recargar();
+          },
+        ),
+      ],
+      botonFlotante: puedeEscribir
+          ? FloatingActionButton.extended(
+              onPressed: _nuevo,
+              icon: const Icon(Icons.add),
+              label: const Text('Nuevo animal'),
+            )
+          : null,
+      cuerpo: RefreshIndicator(
+        onRefresh: _recargar,
+        child: FutureBuilder<List<Animal>>(
+          future: _carga,
+          builder: (context, snap) {
+            if (snap.connectionState != ConnectionState.done) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (snap.hasError) {
+              return ListView(padding: const EdgeInsets.all(AgroEspacio.l), children: [
+                PanelEstado(
+                  icono: Icons.cloud_off_outlined,
+                  titulo: 'No se pudieron cargar los animales',
+                  texto: snap.error is ApiException ? (snap.error as ApiException).mensaje : '${snap.error}',
+                  accion: OutlinedButton(onPressed: _recargar, child: const Text('Reintentar')),
+                ),
+              ]);
+            }
+            final todos = snap.data!;
+            if (todos.isEmpty) {
+              return ListView(padding: const EdgeInsets.all(AgroEspacio.l), children: [
+                PanelEstado(
+                  icono: Icons.pets_outlined,
+                  titulo: _incluirBajas ? 'Sin animales registrados' : 'Sin animales activos',
+                  texto: puedeEscribir
+                      ? 'Carga tu inventario inicial: identificación, sexo, raza y peso. Después registras pesadas, servicios y partos.'
+                      : 'Todavía no hay animales en este establecimiento.',
+                  accion: puedeEscribir
+                      ? FilledButton.tonal(onPressed: _nuevo, child: const Text('Registrar el primero'))
+                      : null,
+                ),
+              ]);
+            }
+            final visibles = _filtrar(todos);
+            return CustomScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(AgroEspacio.l, AgroEspacio.s, AgroEspacio.l, 0),
+                  sliver: SliverToBoxAdapter(
+                    child: _Resumen(
+                      animales: todos,
+                      categoria: _categoria,
+                      alElegirCategoria: (c) => setState(() => _categoria = c),
+                    ),
+                  ),
+                ),
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(AgroEspacio.l, AgroEspacio.m, AgroEspacio.l, AgroEspacio.s),
+                  sliver: SliverToBoxAdapter(
+                    child: TextField(
+                      controller: _busqueda,
+                      onChanged: (v) => setState(() => _texto = v),
+                      decoration: InputDecoration(
+                        hintText: 'Buscar por identificación o nombre',
+                        prefixIcon: const Icon(Icons.search_rounded),
+                        suffixIcon: _texto.isEmpty
+                            ? null
+                            : IconButton(
+                                tooltip: 'Limpiar búsqueda',
+                                icon: const Icon(Icons.close_rounded),
+                                onPressed: () => setState(() {
+                                  _busqueda.clear();
+                                  _texto = '';
+                                }),
+                              ),
+                      ),
+                    ),
+                  ),
+                ),
+                if (visibles.isEmpty)
+                  const SliverPadding(
+                    padding: EdgeInsets.all(AgroEspacio.xl),
+                    sliver: SliverToBoxAdapter(child: Center(child: Text('Ningún animal coincide con el filtro.'))),
+                  )
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(AgroEspacio.l, AgroEspacio.xs, AgroEspacio.l, 112),
+                    sliver: SliverList.separated(
+                      itemCount: visibles.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: AgroEspacio.s),
+                      itemBuilder: (_, i) => _FilaAnimal(visibles[i], alTocar: () => _abrir(visibles[i].id)),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// Totales del hato. Las categorías funcionan como filtro.
+class _Resumen extends StatelessWidget {
+  const _Resumen({required this.animales, required this.categoria, required this.alElegirCategoria});
+
+  final List<Animal> animales;
+  final String? categoria;
+  final ValueChanged<String?> alElegirCategoria;
+
+  static const _orden = ['Vaca', 'Novilla', 'Mauta', 'Becerra', 'Toro', 'Novillo', 'Maute', 'Becerro'];
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final esquema = Theme.of(context).colorScheme;
+    final activos = animales.where((a) => a.estado == EstadoAnimal.activo).toList();
+    final porCategoria = <String, int>{};
+    for (final a in activos) {
+      if (a.categoria != null) porCategoria.update(a.categoria!, (n) => n + 1, ifAbsent: () => 1);
+    }
+    final categorias = porCategoria.keys.toList()
+      ..sort((a, b) => _orden.indexOf(a).compareTo(_orden.indexOf(b)));
+    final prenadas = activos.where((a) => a.estadoReproductivo == EstadoReproductivo.prenada).length;
+
+    return PanelVidrio(
+      padding: const EdgeInsets.all(AgroEspacio.l - 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text('${activos.length}', style: t.displaySmall?.copyWith(fontWeight: FontWeight.w600, height: 1)),
+              const SizedBox(width: AgroEspacio.s),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text(activos.length == 1 ? 'animal activo' : 'animales activos',
+                    style: t.bodyMedium?.copyWith(color: esquema.onSurfaceVariant)),
+              ),
+              const Spacer(),
+              if (prenadas > 0) Etiqueta('$prenadas preñadas', icono: Icons.favorite_rounded),
+            ],
+          ),
+          if (categorias.isNotEmpty) ...[
+            const SizedBox(height: AgroEspacio.m),
+            Wrap(
+              spacing: AgroEspacio.s,
+              runSpacing: AgroEspacio.s,
+              children: [
+                for (final c in categorias)
+                  FilterChip(
+                    label: Text('$c ${porCategoria[c]}'),
+                    selected: categoria == c,
+                    showCheckmark: false,
+                    onSelected: (sel) => alElegirCategoria(sel ? c : null),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _FilaAnimal extends StatelessWidget {
+  const _FilaAnimal(this.a, {required this.alTocar});
+
+  final Animal a;
+  final VoidCallback alTocar;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final esquema = Theme.of(context).colorScheme;
+    final baja = a.estado != EstadoAnimal.activo;
+    final detalle = [
+      a.categoria,
+      a.raza?.nombre,
+      if (a.edadMeses != null) formatearEdad(a.edadMeses!),
+    ].whereType<String>().join(' · ');
+
+    return FilaTranslucida(
+      alTocar: alTocar,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: AgroEspacio.m, vertical: 12),
+        child: Row(
+          children: [
+            CircleAvatar(
+              radius: 20,
+              backgroundColor: esquema.primary.withValues(alpha: 0.12),
+              child: Icon(a.sexo.icono, color: esquema.primary, semanticLabel: a.sexo.etiqueta),
+            ),
+            const SizedBox(width: AgroEspacio.m),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(a.titulo, style: t.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                      overflow: TextOverflow.ellipsis),
+                  if (detalle.isNotEmpty)
+                    Text(detalle, style: t.bodySmall?.copyWith(color: esquema.onSurfaceVariant),
+                        overflow: TextOverflow.ellipsis),
+                ],
+              ),
+            ),
+            const SizedBox(width: AgroEspacio.s),
+            if (baja)
+              Etiqueta(a.estado.etiqueta, color: esquema.onSurfaceVariant)
+            else
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  if (a.pesoActualKg != null)
+                    Text('${formatearNumero(a.pesoActualKg!)} kg', style: t.titleSmall),
+                  if (a.estadoReproductivo == EstadoReproductivo.prenada)
+                    Text('Preñada', style: t.labelSmall?.copyWith(color: esquema.primary)),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}

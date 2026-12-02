@@ -1,0 +1,436 @@
+import 'package:flutter/material.dart';
+
+import '../../core/api.dart';
+import '../../core/sesion.dart';
+import '../../core/uuid.dart';
+import '../../ui/componentes.dart';
+import '../../ui/tema.dart';
+import '../../ui/vidrio.dart';
+import '../establecimientos/establecimiento.dart';
+import 'modelos.dart';
+import 'nuevo_evento_sheet.dart';
+
+/// Ficha del animal: datos, indicadores e historial de eventos.
+class AnimalPage extends StatefulWidget {
+  const AnimalPage({super.key, required this.sesion, required this.animalId, required this.establecimiento});
+
+  final Sesion sesion;
+  final String animalId;
+  final Establecimiento establecimiento;
+
+  @override
+  State<AnimalPage> createState() => _AnimalPageState();
+}
+
+class _AnimalPageState extends State<AnimalPage> {
+  AnimalDetalle? _detalle;
+  String? _error;
+
+  ApiClient get _api => widget.sesion.api;
+
+  @override
+  void initState() {
+    super.initState();
+    _cargar();
+  }
+
+  Future<void> _cargar() async {
+    try {
+      final j = await _api.get('/api/animales/${widget.animalId}') as Map<String, dynamic>;
+      if (mounted) {
+        setState(() {
+          _detalle = AnimalDetalle.desdeJson(j);
+          _error = null;
+        });
+      }
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.mensaje);
+    }
+  }
+
+  Future<void> _registrarEvento() async {
+    final d = _detalle!;
+    final nuevo = await mostrarNuevoEvento(context, api: _api, detalle: d, establecimientoId: widget.establecimiento.id);
+    if (nuevo != null && mounted) {
+      setState(() => _detalle = nuevo);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Evento registrado')));
+    }
+  }
+
+  Future<void> _anular(Evento e) async {
+    final motivo = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('¿Anular ${e.tipo.etiqueta.toLowerCase()}?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('El evento queda en el historial marcado como anulado y deja de contar para el estado del animal.'),
+            const SizedBox(height: AgroEspacio.m),
+            TextField(controller: motivo, decoration: const InputDecoration(labelText: 'Motivo (opcional)')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Anular')),
+        ],
+      ),
+    );
+    final texto = motivo.text.trim();
+    motivo.dispose();
+    if (ok != true || !mounted) return;
+    try {
+      final j = await _api.post('/api/animales/${widget.animalId}/eventos', {
+        'id': uuidV4(),
+        'tipo': 'ANULACION',
+        'datos': {'eventoId': e.id, if (texto.isNotEmpty) 'motivo': texto},
+      }) as Map<String, dynamic>;
+      if (mounted) setState(() => _detalle = AnimalDetalle.desdeJson(j));
+    } on ApiException catch (err) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err.mensaje)));
+    }
+  }
+
+  void _abrirOtro(String id) {
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => AnimalPage(sesion: widget.sesion, animalId: id, establecimiento: widget.establecimiento),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final d = _detalle;
+    final puedeEscribir = widget.sesion.perfil!.rol.puedeEscribir;
+    final activo = d?.animal.estado == EstadoAnimal.activo;
+
+    return PantallaHierbas(
+      titulo: d?.animal.titulo ?? 'Animal',
+      subtitulo: d == null ? null : [d.animal.categoria, d.animal.raza?.nombre].whereType<String>().join(' · '),
+      botonFlotante: d != null && activo && puedeEscribir
+          ? FloatingActionButton.extended(
+              onPressed: _registrarEvento,
+              icon: const Icon(Icons.add),
+              label: const Text('Registrar evento'),
+            )
+          : null,
+      cuerpo: _error != null
+          ? Padding(
+              padding: const EdgeInsets.all(AgroEspacio.l),
+              child: PanelEstado(
+                icono: Icons.cloud_off_outlined,
+                titulo: 'No se pudo cargar la ficha',
+                texto: _error!,
+                accion: OutlinedButton(onPressed: _cargar, child: const Text('Reintentar')),
+              ),
+            )
+          : d == null
+              ? const Center(child: CircularProgressIndicator())
+              : RefreshIndicator(
+                  onRefresh: _cargar,
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(AgroEspacio.l, AgroEspacio.s, AgroEspacio.l, 112),
+                    children: [
+                      Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 760),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              _Ficha(detalle: d, alAbrir: _abrirOtro),
+                              const SizedBox(height: AgroEspacio.m),
+                              _Indicadores(detalle: d),
+                              const SizedBox(height: AgroEspacio.l),
+                              Text('Historial', style: Theme.of(context).textTheme.titleMedium),
+                              const SizedBox(height: AgroEspacio.s),
+                              for (final e in d.eventos)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: AgroEspacio.s),
+                                  child: _FilaEvento(
+                                    evento: e,
+                                    alAnular: puedeEscribir && _anulable(e) ? () => _anular(e) : null,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+    );
+  }
+
+  bool _anulable(Evento e) =>
+      !e.anulado && e.tipo != TipoEvento.anulacion && e.tipo != TipoEvento.nacimiento && e.tipo != TipoEvento.ingreso;
+}
+
+class _Ficha extends StatelessWidget {
+  const _Ficha({required this.detalle, required this.alAbrir});
+
+  final AnimalDetalle detalle;
+  final ValueChanged<String> alAbrir;
+
+  @override
+  Widget build(BuildContext context) {
+    final a = detalle.animal;
+    final t = Theme.of(context).textTheme;
+    final esquema = Theme.of(context).colorScheme;
+
+    return PanelVidrio(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 26,
+                backgroundColor: esquema.primary.withValues(alpha: 0.12),
+                child: Icon(a.sexo.icono, size: 28, color: esquema.primary, semanticLabel: a.sexo.etiqueta),
+              ),
+              const SizedBox(width: AgroEspacio.m),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(a.identificacion, style: t.headlineSmall),
+                    if (a.nombre != null) Text(a.nombre!, style: t.bodyMedium?.copyWith(color: esquema.onSurfaceVariant)),
+                  ],
+                ),
+              ),
+              if (a.estado != EstadoAnimal.activo)
+                Etiqueta(
+                  '${a.estado.etiqueta}${detalle.fechaBaja == null ? '' : ' · ${formatearFecha(detalle.fechaBaja!)}'}',
+                  color: esquema.error,
+                )
+              else if (a.categoria != null)
+                Etiqueta(a.categoria!),
+            ],
+          ),
+          const SizedBox(height: AgroEspacio.l),
+          Wrap(
+            spacing: AgroEspacio.xl,
+            runSpacing: AgroEspacio.m,
+            children: [
+              _Dato('Sexo', a.sexo.etiqueta),
+              _Dato('Raza', a.raza?.nombre ?? '—'),
+              _Dato('Edad', a.edadMeses == null ? 'Sin fecha de nacimiento' : formatearEdad(a.edadMeses!)),
+              if (detalle.fechaNacimiento != null) _Dato('Nacimiento', formatearFecha(detalle.fechaNacimiento!)),
+              _Dato('Rodeo', a.rodeo?.nombre ?? 'Sin rodeo'),
+              _Dato('Origen', detalle.origen.etiqueta),
+              if (detalle.madre != null)
+                _Dato('Madre', detalle.madre!.titulo, alTocar: () => alAbrir(detalle.madre!.id)),
+            ],
+          ),
+          if (detalle.crias.isNotEmpty) ...[
+            const SizedBox(height: AgroEspacio.m),
+            Text('Crías', style: t.labelMedium?.copyWith(color: esquema.onSurfaceVariant)),
+            const SizedBox(height: AgroEspacio.xs),
+            Wrap(
+              spacing: AgroEspacio.s,
+              runSpacing: AgroEspacio.s,
+              children: [
+                for (final c in detalle.crias)
+                  ActionChip(label: Text(c.titulo), onPressed: () => alAbrir(c.id), avatar: const Icon(Icons.pets, size: 16)),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _Dato extends StatelessWidget {
+  const _Dato(this.etiqueta, this.valor, {this.alTocar});
+
+  final String etiqueta;
+  final String valor;
+  final VoidCallback? alTocar;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final esquema = Theme.of(context).colorScheme;
+    final contenido = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(etiqueta, style: t.labelMedium?.copyWith(color: esquema.onSurfaceVariant)),
+        const SizedBox(height: 2),
+        Text(valor,
+            style: t.bodyLarge?.copyWith(
+              color: alTocar == null ? null : esquema.primary,
+              decoration: alTocar == null ? null : TextDecoration.underline,
+            )),
+      ],
+    );
+    return alTocar == null ? contenido : InkWell(onTap: alTocar, child: contenido);
+  }
+}
+
+class _Indicadores extends StatelessWidget {
+  const _Indicadores({required this.detalle});
+
+  final AnimalDetalle detalle;
+
+  @override
+  Widget build(BuildContext context) {
+    final a = detalle.animal;
+    final gdp = detalle.gdpKgDia;
+    final tarjetas = <Widget>[
+      _Indicador(
+        etiqueta: 'Peso actual',
+        valor: a.pesoActualKg == null ? '—' : '${formatearNumero(a.pesoActualKg!)} kg',
+        nota: a.fechaUltimoPeso == null ? 'Sin pesadas' : formatearFecha(a.fechaUltimoPeso!),
+      ),
+      _Indicador(
+        etiqueta: 'Ganancia diaria',
+        valor: gdp == null ? '—' : '${gdp >= 0 ? '+' : ''}${formatearNumero(gdp, decimales: 3)} kg/día',
+        nota: gdp == null ? 'Requiere 2 pesadas' : 'Entre las dos últimas pesadas',
+      ),
+      if (a.sexo == Sexo.h) ...[
+        _Indicador(
+          etiqueta: 'Reproducción',
+          valor: a.estadoReproductivo?.etiqueta ?? '—',
+          nota: detalle.numeroPartos == 0
+              ? 'Sin partos'
+              : '${detalle.numeroPartos} ${detalle.numeroPartos == 1 ? 'parto' : 'partos'}'
+                  '${detalle.fechaUltimoParto == null ? '' : ' · último ${formatearFecha(detalle.fechaUltimoParto!)}'}',
+        ),
+      ],
+    ];
+    return LayoutBuilder(
+      builder: (context, c) {
+        final columnas = c.maxWidth > 560 ? tarjetas.length : 1;
+        if (columnas == 1) {
+          return Column(children: [
+            for (final w in tarjetas) Padding(padding: const EdgeInsets.only(bottom: AgroEspacio.s), child: w),
+          ]);
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (var i = 0; i < tarjetas.length; i++) ...[
+              if (i > 0) const SizedBox(width: AgroEspacio.s),
+              Expanded(child: tarjetas[i]),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _Indicador extends StatelessWidget {
+  const _Indicador({required this.etiqueta, required this.valor, required this.nota});
+
+  final String etiqueta;
+  final String valor;
+  final String nota;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final esquema = Theme.of(context).colorScheme;
+    return FilaTranslucida(
+      child: Padding(
+        padding: const EdgeInsets.all(AgroEspacio.m),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(etiqueta, style: t.labelMedium?.copyWith(color: esquema.onSurfaceVariant)),
+            const SizedBox(height: AgroEspacio.xs),
+            Text(valor, style: t.titleLarge?.copyWith(fontWeight: FontWeight.w600)),
+            Text(nota, style: t.bodySmall?.copyWith(color: esquema.onSurfaceVariant)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _FilaEvento extends StatelessWidget {
+  const _FilaEvento({required this.evento, this.alAnular});
+
+  final Evento evento;
+  final VoidCallback? alAnular;
+
+  @override
+  Widget build(BuildContext context) {
+    final e = evento;
+    final t = Theme.of(context).textTheme;
+    final esquema = Theme.of(context).colorScheme;
+    final tachado = e.anulado ? TextDecoration.lineThrough : null;
+    final atenuado = e.anulado ? esquema.onSurfaceVariant : null;
+    final detalle = describirEvento(e);
+
+    return FilaTranslucida(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(AgroEspacio.m, 10, AgroEspacio.xs, 10),
+        child: Row(
+          children: [
+            Icon(e.tipo.icono, color: e.anulado ? esquema.onSurfaceVariant : esquema.primary),
+            const SizedBox(width: AgroEspacio.m),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(e.tipo.etiqueta,
+                            style: t.titleSmall?.copyWith(decoration: tachado, color: atenuado)),
+                      ),
+                      if (e.anulado) ...[
+                        const SizedBox(width: AgroEspacio.s),
+                        Text('Anulado', style: t.labelSmall?.copyWith(color: esquema.error)),
+                      ],
+                    ],
+                  ),
+                  if (detalle.isNotEmpty)
+                    Text(detalle, style: t.bodySmall?.copyWith(color: esquema.onSurfaceVariant, decoration: tachado)),
+                ],
+              ),
+            ),
+            Text(formatearFecha(e.fecha), style: t.bodySmall?.copyWith(color: esquema.onSurfaceVariant)),
+            if (alAnular != null)
+              PopupMenuButton<void>(
+                tooltip: 'Opciones del evento',
+                icon: const Icon(Icons.more_vert_rounded, size: 20),
+                itemBuilder: (_) => [PopupMenuItem(onTap: alAnular, child: const Text('Anular evento'))],
+              )
+            else
+              const SizedBox(width: AgroEspacio.m),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Resumen legible de los datos de un evento.
+String describirEvento(Evento e) {
+  final d = e.datos;
+  final partes = <String>[
+    if (e.pesoKg != null) '${formatearNumero(e.pesoKg!)} kg',
+    if (d['resultado'] == 'PRENADA') 'Preñada',
+    if (d['resultado'] == 'VACIA') 'Vacía',
+    if (d['mesesGestacion'] != null) '${d['mesesGestacion']} meses de gestación',
+    if (d['tipoServicio'] == 'IA') 'Inseminación artificial',
+    if (d['tipoServicio'] == 'MONTA') 'Monta natural',
+    if (d['toro'] != null) 'Toro: ${d['toro']}',
+    if (d['origen'] == 'COMPRA') 'Compra',
+    if (d['origen'] == 'INVENTARIO_INICIAL') 'Inventario inicial',
+    if (d['partosPrevios'] != null) '${d['partosPrevios']} partos previos',
+    if (d['precioUsd'] != null) 'USD ${formatearNumero(d['precioUsd'] as num, decimales: 2)}',
+    if (d['comprador'] != null) '${d['comprador']}',
+    if (d['guiaMovilizacion'] != null) 'Guía ${d['guiaMovilizacion']}',
+    if (d['causa'] != null) '${d['causa']}',
+    if (d['motivo'] != null) '${d['motivo']}',
+    if (d['criaId'] != null) 'Con cría registrada',
+    if (e.observacion != null && e.observacion!.isNotEmpty) e.observacion!,
+  ];
+  return partes.join(' · ');
+}

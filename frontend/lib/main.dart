@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'core/api.dart';
 import 'core/sesion.dart';
@@ -27,6 +28,9 @@ class AgroApp extends StatelessWidget {
       theme: agroTema(Brightness.light),
       darkTheme: agroTema(Brightness.dark),
       themeMode: ThemeMode.system, // automático: sigue al sistema
+      locale: const Locale('es', 'VE'),
+      supportedLocales: const [Locale('es', 'VE'), Locale('es')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       home: ListenableBuilder(
         listenable: sesion,
         builder: (context, _) => AnimatedSwitcher(

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/api.dart';
 import '../../core/sesion.dart';
+import '../../ui/componentes.dart';
 import '../../ui/fondo_hierbas.dart';
 import '../../ui/marca.dart';
 import '../../ui/tema.dart';
@@ -144,15 +145,13 @@ class _LoginPageState extends State<LoginPage> {
                                 ),
                                 if (_error != null) ...[
                                   const SizedBox(height: AgroEspacio.m),
-                                  _MensajeError(_error!),
+                                  MensajeError(_error!),
                                 ],
                                 const SizedBox(height: AgroEspacio.l),
-                                FilledButton(
-                                  onPressed: _enviando ? null : _enviar,
-                                  child: _enviando
-                                      ? const SizedBox.square(
-                                          dimension: 20, child: CircularProgressIndicator(strokeWidth: 2.4))
-                                      : Text(_registro ? 'Crear cuenta' : 'Entrar'),
+                                BotonPrincipal(
+                                  texto: _registro ? 'Crear cuenta' : 'Entrar',
+                                  cargando: _enviando,
+                                  alPresionar: _enviar,
                                 ),
                               ],
                             ),
@@ -224,33 +223,4 @@ class _LoginPageState extends State<LoginPage> {
         ),
         const SizedBox(height: AgroEspacio.m),
       ];
-}
-
-class _MensajeError extends StatelessWidget {
-  const _MensajeError(this.texto);
-
-  final String texto;
-
-  @override
-  Widget build(BuildContext context) {
-    final esquema = Theme.of(context).colorScheme;
-    return Semantics(
-      liveRegion: true,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: esquema.error.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(AgroEspacio.radioCampo),
-          border: Border.all(color: esquema.error.withValues(alpha: 0.3)),
-        ),
-        child: Row(
-          children: [
-            Icon(Icons.error_outline, size: 20, color: esquema.error),
-            const SizedBox(width: AgroEspacio.s),
-            Expanded(child: Text(texto, style: TextStyle(color: esquema.error))),
-          ],
-        ),
-      ),
-    );
-  }
 }

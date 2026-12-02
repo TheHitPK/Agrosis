@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../../core/api.dart';
 import '../../core/sesion.dart';
+import '../../ui/componentes.dart';
 import '../../ui/fondo_hierbas.dart';
 import '../../ui/marca.dart';
 import '../../ui/tema.dart';
 import '../../ui/vidrio.dart';
+import '../produccion/establecimiento_page.dart';
 import 'establecimiento.dart';
 import 'nuevo_establecimiento_sheet.dart';
 
@@ -40,6 +42,12 @@ class _InicioPageState extends State<InicioPage> {
     }
   }
 
+  void _abrir(Establecimiento e) {
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => EstablecimientoPage(sesion: widget.sesion, establecimiento: e),
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
     final perfil = widget.sesion.perfil!;
@@ -47,7 +55,6 @@ class _InicioPageState extends State<InicioPage> {
     final puedeCrear = perfil.rol.gestionaEstablecimientos;
 
     return Scaffold(
-      backgroundColor: Colors.transparent,
       floatingActionButton: puedeCrear
           ? FloatingActionButton.extended(
               onPressed: _nuevo,
@@ -62,14 +69,10 @@ class _InicioPageState extends State<InicioPage> {
             child: CustomScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
-                SliverToBoxAdapter(
-                  child: _Encabezado(perfil: perfil, alCerrar: widget.sesion.cerrar),
-                ),
+                SliverToBoxAdapter(child: _Encabezado(perfil: perfil, alCerrar: widget.sesion.cerrar)),
                 SliverPadding(
                   padding: const EdgeInsets.fromLTRB(AgroEspacio.l, AgroEspacio.m, AgroEspacio.l, AgroEspacio.s),
-                  sliver: SliverToBoxAdapter(
-                    child: Text('Establecimientos', style: t.headlineSmall),
-                  ),
+                  sliver: SliverToBoxAdapter(child: Text('Establecimientos', style: t.headlineSmall)),
                 ),
                 FutureBuilder<List<Establecimiento>>(
                   future: _carga,
@@ -81,17 +84,16 @@ class _InicioPageState extends State<InicioPage> {
                       );
                     }
                     if (snap.hasError) {
-                      final msg = snap.error is ApiException ? (snap.error as ApiException).mensaje : '${snap.error}';
-                      return _estado(
+                      return _envolver(PanelEstado(
                         icono: Icons.cloud_off_outlined,
                         titulo: 'No se pudieron cargar los datos',
-                        texto: msg,
+                        texto: snap.error is ApiException ? (snap.error as ApiException).mensaje : '${snap.error}',
                         accion: OutlinedButton(onPressed: _recargar, child: const Text('Reintentar')),
-                      );
+                      ));
                     }
                     final lista = snap.data!;
                     if (lista.isEmpty) {
-                      return _estado(
+                      return _envolver(PanelEstado(
                         icono: Icons.grass_outlined,
                         titulo: 'Aún no hay establecimientos',
                         texto: puedeCrear
@@ -100,7 +102,7 @@ class _InicioPageState extends State<InicioPage> {
                         accion: puedeCrear
                             ? FilledButton.tonal(onPressed: _nuevo, child: const Text('Registrar el primero'))
                             : null,
-                      );
+                      ));
                     }
                     return SliverPadding(
                       padding: const EdgeInsets.fromLTRB(AgroEspacio.l, AgroEspacio.s, AgroEspacio.l, 112),
@@ -112,7 +114,7 @@ class _InicioPageState extends State<InicioPage> {
                           mainAxisSpacing: AgroEspacio.m,
                         ),
                         itemCount: lista.length,
-                        itemBuilder: (_, i) => _TarjetaEstablecimiento(lista[i]),
+                        itemBuilder: (_, i) => _TarjetaEstablecimiento(lista[i], alTocar: () => _abrir(lista[i])),
                       ),
                     );
                   },
@@ -125,34 +127,8 @@ class _InicioPageState extends State<InicioPage> {
     );
   }
 
-  Widget _estado({required IconData icono, required String titulo, required String texto, Widget? accion}) {
-    final t = Theme.of(context).textTheme;
-    final esquema = Theme.of(context).colorScheme;
-    return SliverPadding(
-      padding: const EdgeInsets.all(AgroEspacio.l),
-      sliver: SliverToBoxAdapter(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 440),
-            child: PanelVidrio(
-              padding: const EdgeInsets.all(AgroEspacio.xl),
-              child: Column(
-                children: [
-                  Icon(icono, size: 40, color: esquema.primary),
-                  const SizedBox(height: AgroEspacio.m),
-                  Text(titulo, style: t.titleMedium, textAlign: TextAlign.center),
-                  const SizedBox(height: AgroEspacio.s),
-                  Text(texto,
-                      style: t.bodyMedium?.copyWith(color: esquema.onSurfaceVariant), textAlign: TextAlign.center),
-                  if (accion != null) ...[const SizedBox(height: AgroEspacio.l), accion],
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget _envolver(Widget hijo) =>
+      SliverPadding(padding: const EdgeInsets.all(AgroEspacio.l), sliver: SliverToBoxAdapter(child: hijo));
 }
 
 class _Encabezado extends StatelessWidget {
@@ -181,11 +157,7 @@ class _Encabezado extends StatelessWidget {
               ],
             ),
           ),
-          IconButton(
-            tooltip: 'Cerrar sesión',
-            icon: const Icon(Icons.logout_rounded),
-            onPressed: alCerrar,
-          ),
+          IconButton(tooltip: 'Cerrar sesión', icon: const Icon(Icons.logout_rounded), onPressed: alCerrar),
         ],
       ),
     );
@@ -193,70 +165,55 @@ class _Encabezado extends StatelessWidget {
 }
 
 class _TarjetaEstablecimiento extends StatelessWidget {
-  const _TarjetaEstablecimiento(this.e);
+  const _TarjetaEstablecimiento(this.e, {required this.alTocar});
 
   final Establecimiento e;
+  final VoidCallback alTocar;
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final esquema = Theme.of(context).colorScheme;
-    final secundario = t.bodySmall?.copyWith(color: esquema.onSurfaceVariant);
 
-    return PanelVidrio(
-      padding: const EdgeInsets.all(AgroEspacio.m + 4),
-      // TODO(fase 2): onTap -> detalle del establecimiento (animales, eventos).
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(e.nombre, style: t.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
-          if (e.ubicacionTexto != null) ...[
-            const SizedBox(height: 2),
+    return Semantics(
+      button: true,
+      label: 'Abrir ${e.nombre}',
+      child: PanelVidrio(
+        padding: const EdgeInsets.all(AgroEspacio.m + 4),
+        onTap: alTocar,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
             Row(
               children: [
-                Icon(Icons.place_outlined, size: 16, color: esquema.onSurfaceVariant),
-                const SizedBox(width: 4),
-                Expanded(child: Text(e.ubicacionTexto!, style: secundario, overflow: TextOverflow.ellipsis)),
+                Expanded(child: Text(e.nombre, style: t.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                Icon(Icons.chevron_right_rounded, color: esquema.onSurfaceVariant),
+              ],
+            ),
+            if (e.ubicacionTexto != null) ...[
+              const SizedBox(height: 2),
+              Row(
+                children: [
+                  Icon(Icons.place_outlined, size: 16, color: esquema.onSurfaceVariant),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(e.ubicacionTexto!,
+                        style: t.bodySmall?.copyWith(color: esquema.onSurfaceVariant), overflow: TextOverflow.ellipsis),
+                  ),
+                ],
+              ),
+            ],
+            const Spacer(),
+            Wrap(
+              spacing: AgroEspacio.s,
+              runSpacing: AgroEspacio.xs,
+              children: [
+                if (e.superficieHa != null) Etiqueta(formatearHa(e.superficieHa!), icono: Icons.straighten_rounded),
+                if (e.bioma != null) Etiqueta(e.bioma!.nombre, icono: Icons.terrain_outlined),
               ],
             ),
           ],
-          const Spacer(),
-          Wrap(
-            spacing: AgroEspacio.s,
-            runSpacing: AgroEspacio.xs,
-            children: [
-              if (e.superficieHa != null) _Etiqueta(Icons.straighten_rounded, formatearHa(e.superficieHa!)),
-              if (e.bioma != null) _Etiqueta(Icons.terrain_outlined, e.bioma!.nombre),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Etiqueta extends StatelessWidget {
-  const _Etiqueta(this.icono, this.texto);
-
-  final IconData icono;
-  final String texto;
-
-  @override
-  Widget build(BuildContext context) {
-    final esquema = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: esquema.primary.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icono, size: 14, color: esquema.primary),
-          const SizedBox(width: 6),
-          Text(texto, style: Theme.of(context).textTheme.labelMedium?.copyWith(color: esquema.primary)),
-        ],
+        ),
       ),
     );
   }
