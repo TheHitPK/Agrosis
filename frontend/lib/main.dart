@@ -1,0 +1,54 @@
+import 'package:flutter/material.dart';
+
+import 'core/api.dart';
+import 'core/sesion.dart';
+import 'features/auth/login_page.dart';
+import 'features/establecimientos/inicio_page.dart';
+import 'ui/fondo_hierbas.dart';
+import 'ui/marca.dart';
+import 'ui/tema.dart';
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  final sesion = Sesion(ApiClient())..restaurar();
+  runApp(AgroApp(sesion: sesion));
+}
+
+class AgroApp extends StatelessWidget {
+  const AgroApp({super.key, required this.sesion});
+
+  final Sesion sesion;
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Agrosis',
+      debugShowCheckedModeBanner: false,
+      theme: agroTema(Brightness.light),
+      darkTheme: agroTema(Brightness.dark),
+      themeMode: ThemeMode.system, // automático: sigue al sistema
+      home: ListenableBuilder(
+        listenable: sesion,
+        builder: (context, _) => AnimatedSwitcher(
+          duration: const Duration(milliseconds: 250),
+          child: switch (sesion.estado) {
+            EstadoSesion.iniciando => const _Arranque(key: ValueKey('arranque')),
+            EstadoSesion.anonima => LoginPage(key: const ValueKey('login'), sesion: sesion),
+            EstadoSesion.activa => InicioPage(key: ValueKey(sesion.perfil!.usuarioId), sesion: sesion),
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _Arranque extends StatelessWidget {
+  const _Arranque({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(
+      body: FondoHierbas(child: Center(child: Marca(tamano: 56, conNombre: false))),
+    );
+  }
+}

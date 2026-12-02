@@ -1,0 +1,141 @@
+# CLAUDE.md — Sistema Experto de Gestión y Facturación Agropecuaria (Venezuela)
+
+Este archivo le da contexto a Claude Code sobre el proyecto antes de que empiece a generar código. Léelo completo antes de tocar cualquier módulo.
+
+## Qué es este proyecto
+
+ERP/SaaS multi-cliente y multi-establecimiento para gestión y facturación agropecuaria en Venezuela. Un cliente (productor o gestor de fincas de terceros) puede administrar varias fincas ("establecimientos"). Cubre ganadería multiespecie (bovinos, porcinos, caprinos, ovinos, aves de postura, aves de engorde, patos de engorde, patos ponedores), recursos de campo (potreros, agua, pastoreo), activos y alquileres, seguridad patrimonial (QR por animal, cámaras), cumplimiento normativo venezolano (SENIAT e INSAI), y a futuro IA para proyecciones y un módulo de drones.
+
+Bovinos es el foco principal y el más detallado (cría, invernada, lechería, quesos). Las demás especies tienen menor profundidad en v1 pero están modeladas desde el inicio para no rehacer el esquema después.
+
+## Stack confirmado
+
+- **Frontend**: Flutter (una sola base de código para móvil, web y escritorio). Offline-first en los módulos de campo vía SQLite local (Drift).
+- **Backend**: Spring Boot (Java/Kotlin). Spring Web, Spring Data JPA, Spring Security (JWT), Validation, Hibernate Spatial (para los campos PostGIS).
+- **Base de datos**: PostgreSQL + extensiones PostGIS (geolocalización de potreros) y TimescaleDB (series de tiempo: pesadas, producción diaria).
+- **Servicio de IA**: Python/FastAPI, separado del backend principal — único "microservicio" real del sistema, justificado porque el ecosistema de forecasting/ML vive en Python. No es parte de una estrategia general de microservicios.
+
+No usamos microservicios para el resto del sistema. Ver "Arquitectura" abajo.
+
+## Arquitectura: monolito modular (no microservicios)
+
+Equipo de 2 personas, arrancando un MVP desde cero. Microservicios agregaría costo operativo (despliegues separados, transacciones distribuidas, monitoreo distribuido) sin beneficio real a esta escala. Un caso de uso típico (vender un animal) toca Producción + Finanzas + Sanidad a la vez — eso es una transacción local trivial en un monolito y un problema distribuido real en microservicios.
+
+Dentro del monolito, los módulos están organizados por paquete de dominio, no por capa técnica:
+
+```
+com.tuempresa.agro
+├── config          # seguridad, JWT, filtro multi-tenant (RLS)
+├── tenant          # Cliente, Usuario, UsuarioEstablecimiento
+├── establecimiento # Establecimiento, TipoBioma
+├── produccion       # Especie, Raza, Rodeo, Animal, EventoAnimal, Lote, EventoLote
+├── recursos         # Potrero, FuenteAgua, RegistroPastoreo
+├── sanidad          # AplicacionFitosanitaria, GuiaMovilizacion
+├── activos          # Maquinaria, Alquiler
+├── finanzas         # Contacto, Comprobante, ItemComprobante
+└── reportes         # endpoints de dashboard y agregados
+```
+
+### Dónde sí aislar con puertos/adaptadores (hexagonal liviano)
+
+No full hexagonal en todos lados — demasiado boilerplate para el tamaño del equipo. Pero en estos 3 puntos sí vale la pena un puerto (interfaz) con implementación intercambiable, porque hay más de una vía real o un proveedor externo que puede cambiar:
+
+1. **`finanzas.EmisorFiscal`** — interfaz para emitir comprobantes; implementaciones por `via_emision` (máquina fiscal, imprenta digital, factura digital). La lógica de negocio de "emitir factura" no debe saber cuál vía se está usando.
+2. **`sanidad.IntegracionInsai`** — puerto para la integración con SIGMAV (guías de movilización) y RUNSAI.
+3. **`produccion.ProyeccionIAClient`** (o en un paquete `ia`) — puerto que le habla al microservicio de IA en Python; el backend principal no debe acoplarse a FastAPI directamente.
+
+El resto de los módulos van con capas simples: Controller → Service → Repository (JPA), sin inventar adaptadores donde solo existe una implementación.
+
+## Patrones de datos clave
+
+- **Multi-tenant vía Row-Level Security (RLS) de PostgreSQL**: todas las tablas de negocio tienen `cliente_id` en cascada. Cada request ejecuta `SET LOCAL app.current_cliente_id = '<uuid>'` antes de cualquier consulta (ver filtro en `config`). Nunca confiar en que el filtro de aplicación sea suficiente — la RLS es la última línea de defensa.
+- **Eventos inmutables, no solo estado actual**: `evento_animal` y `evento_lote` registran cada suceso (nacimiento, pesada, servicio, parto, venta, mortalidad). El estado actual del animal/lote se deriva de estos eventos, no se edita directamente. Esto es necesario para trazabilidad real y para alimentar al servicio de IA más adelante. Ambas tablas son hypertables de TimescaleDB (partición por `fecha`).
+- **Manejo individual vs. por lote**: bovinos, porcinos reproductoras, caprinos y ovinos se manejan por animal individual (`animal` + `evento_animal`). Porcinos de levante/engorde, aves y patos se manejan por lote/parvada (`lote` + `evento_lote`). No fusionar estos dos modelos.
+- **QR por animal**: campo `qr_token UUID` en `animal`, apunta a una URL firmada con la ficha pública/semi-pública del animal.
+- **Geolocalización**: `potrero.poligono` es `GEOMETRY(Polygon, 4326)` con índice GIST. Usar Hibernate Spatial del lado de Spring Boot, no manejar WKT a mano.
+- **Offline**: los módulos de campo (producción, pastoreo, sanidad) soportan sincronización offline — los eventos tienen un campo `sincronizado BOOLEAN`. El módulo de finanzas asume conexión (de todas formas depende de integración online con SENIAT).
+
+## Contexto normativo venezolano (no asumir nada de Argentina/otros países)
+
+- **SENIAT**: facturación con RIF, IVA (alícuotas 8/16/31% según el bien/servicio), IGTF cuando aplica, doble moneda VES/USD con tasa BCV del día. Tres vías de emisión coexisten y hay que soportarlas todas: máquina fiscal, imprenta autorizada, factura digital (vía proveedor de imprenta digital autorizada — no se homologa desde cero).
+- **INSAI**: guías de movilización (SIGMAV) son documento habilitante obligatorio para trasladar o vender ganado. Registro RUNSAI y certificados de Brucelosis/Tuberculosis se adjuntan como JSONB en `guia_movilizacion.certificados` por ahora (no normalizar de más hasta tener más casos reales).
+
+## Convenciones
+
+- Nombres de tablas y columnas en español, snake_case (así quedó el `schema.sql` ya definido — no traducir a inglés a mitad de camino).
+- Toda tabla de negocio nueva debe preguntarse: ¿necesita `cliente_id`? (casi siempre sí, directa o indirectamente vía `establecimiento_id`).
+- Migraciones de base de datos con Flyway o Liquibase desde el día 1 (no editar `schema.sql` a mano en producción una vez que haya datos reales).
+- Antes de crear una tabla o entidad nueva, revisar si el dominio ya tiene una tabla similar para otra especie — reusar `animal`/`lote` con `especie_id` en vez de crear tablas paralelas por especie.
+
+## Fases de desarrollo (orden de ataque)
+
+1. `tenant` + `usuario` + login JWT + filtro RLS funcionando de punta a punta.
+2. `establecimiento` + `produccion` (bovinos primero: `animal`, `evento_animal`) — este es el módulo foco de la Fase 1/MVP.
+3. Recién ahí conectar la primera pantalla Flutter contra la API real. No arrancar Flutter sin un endpoint real corriendo — evita construir contra mocks que después no calzan.
+4. `recursos`, `sanidad`, `activos` según vaya avanzando.
+5. `finanzas` (SENIAT) — es el módulo más sensible normativamente, dejarlo para cuando el resto del dominio esté estable.
+6. Seguridad patrimonial (QR, cámaras), IA, drones — fases posteriores, no v1.
+
+## Qué NO hacer
+
+- No construir microservicios "por si acaso" fuera de los 3 puertos ya identificados.
+- No construir streaming de video propio para cámaras — integrar vía RTSP/NVR o API del fabricante, priorizando snapshots/clips sobre video en vivo en v1.
+- No construir simulador de drones ni procesamiento de imágenes aéreas propio — integrar con herramientas de terceros (DJI Terra, Pix4D, DroneDeploy) que ya generan ortomosaicos georreferenciados importables a PostGIS.
+- No intentar homologar máquina fiscal o firma digital SENIAT desde cero — integrar con un proveedor de imprenta digital autorizada ya habilitado.
+
+---
+
+## Diseño de interfaz (Flutter)
+
+Dirección: **simple, sobrio y automático, con algo de vidrio y hierbas.**
+
+- **Automático**: `ThemeMode.system` — claro/oscuro sigue al sistema operativo. No agregar selector de tema salvo que se pida.
+- **Sobrio**: una sola familia tipográfica (la del sistema), un color de acento (verde hierba `#2F6B3A` en claro / `#9CCF9F` en oscuro), mucho espacio, sin sombras pesadas ni gradientes chillones. Escala de espaciado 4/8/16/24/32 (`AgroEspacio`).
+- **Vidrio**: `PanelVidrio` (`lib/ui/vidrio.dart`) = blur 18 + relleno translúcido + borde fino. Solo para paneles y tarjetas principales; no anidar vidrio dentro de vidrio ni usarlo en cada control.
+- **Hierbas**: `FondoHierbas` (`lib/ui/fondo_hierbas.dart`) pinta degradado + halos verdes + franja de hierba y ramitas con `CustomPainter` (sin imágenes, estático, sin animación). Toda pantalla de primer nivel va sobre este fondo.
+- Accesibilidad: contraste ≥ 4.5:1 en texto, objetivos táctiles ≥ 48 px, `tooltip` en botones de solo icono, errores en línea (no solo snackbar), `autofillHints` en formularios.
+- Estados siempre visibles: cargando, vacío (con acción sugerida), error (con "Reintentar").
+- Textos de UI en español de Venezuela; números en formato `1.500,5`.
+
+Tokens y tema: `frontend/lib/ui/tema.dart`. Antes de crear un color o un radio nuevo, usar los existentes.
+
+## Estado actual y decisiones de implementación
+
+### Fase 1 — hecha
+- **Migraciones**: Flyway en `backend/src/main/resources/db/migration`. No existe `schema.sql`: la fuente de verdad son las migraciones `V<n>__*.sql`. Nunca editar una migración ya aplicada; crear una nueva.
+- **Dos roles de BD**: Flyway corre con el rol dueño (superusuario en dev; en prod un rol con `BYPASSRLS`). La app se conecta como `agro_app` (`NOBYPASSRLS`), creado por V1. Las tablas tienen `ENABLE` + `FORCE ROW LEVEL SECURITY` y la política `aislamiento_cliente` usa `app_cliente_actual()`.
+- **SET LOCAL por transacción**: `config.TenantAwareJpaTransactionManager` ejecuta `set_config('app.current_cliente_id', <cid>, true)` al iniciar cada transacción. Por eso `spring.jpa.open-in-view=false` y **todo acceso a datos debe ir dentro de `@Transactional`** (los repositorios de Spring Data ya lo hacen).
+- **Tenant activo**: `config.TenantContext` lo toma del claim `cid` del JWT. Para flujos sin usuario (registro) usar `TenantContext.ejecutarComo(clienteId, ...)`.
+- **Login sin tenant**: la búsqueda por email usa la función `SECURITY DEFINER auth_buscar_usuario(email)`; es la única puerta que salta la RLS. No agregar otras sin una razón fuerte.
+- **Doble filtro**: además de la RLS, los repositorios filtran explícitamente por `clienteId` (ej. `findByClienteIdOrderByNombre`).
+- **JWT**: HS256 vía Nimbus (`spring-boot-starter-security-oauth2-resource-server`), claims `sub` (usuario), `cid` (cliente), `rol`. Roles: `ADMIN`, `GERENTE` (ven todos los establecimientos), `OPERADOR`, `CONSULTA` (solo los asignados en `usuario_establecimiento`).
+- **Errores**: ProblemDetail (RFC 9457); el frontend muestra `detail`.
+
+### Endpoints
+| Método | Ruta | Acceso |
+|---|---|---|
+| POST | `/api/auth/registro` | público — crea cliente + usuario ADMIN |
+| POST | `/api/auth/login` | público |
+| GET | `/api/auth/yo` | autenticado |
+| GET | `/api/establecimientos` | autenticado (filtra por rol) |
+| POST | `/api/establecimientos` | ADMIN, GERENTE |
+| GET | `/api/tipos-bioma` | autenticado |
+
+### Siguiente: Fase 2
+`produccion` con bovinos: `especie`, `raza`, `rodeo`, `animal` (con `qr_token`), `evento_animal` como hypertable de TimescaleDB (PK debe incluir `fecha`), estado derivado de eventos. Pantalla Flutter: detalle de establecimiento → lista de animales → alta de evento.
+
+## Cómo correr
+
+Requisitos: JDK 21, Maven, Flutter, Docker Desktop.
+
+```bash
+docker compose up -d                      # PostgreSQL 17 + PostGIS + TimescaleDB en :5432
+cd backend && mvn spring-boot:run         # API en :8080 (aplica migraciones al arrancar)
+cd backend && mvn test                    # tests de integración con Testcontainers (requiere Docker)
+cd frontend && flutter run -d chrome      # o -d windows / un emulador Android
+```
+
+- Variables de entorno del backend (con valores por defecto para dev): `AGRO_DB_URL`, `AGRO_DB_APP_USER`, `AGRO_DB_APP_PASSWORD`, `AGRO_DB_OWNER_USER`, `AGRO_DB_OWNER_PASSWORD`, `AGRO_JWT_SECRET` (obligatorio fuera de dev, ≥ 32 bytes), `AGRO_CORS_ORIGENES`.
+- Frontend: URL de la API con `--dart-define=API_URL=...` (por defecto `localhost:8080`; en emulador Android `10.0.2.2:8080`).
+- En Windows, Flutter con plugins requiere **Modo de desarrollador** activado (`start ms-settings:developers`).
+- Stack real: Spring Boot 4.2 (Java 21, Hibernate 7, Jackson 3), Flutter 3.x / Dart 3.13.

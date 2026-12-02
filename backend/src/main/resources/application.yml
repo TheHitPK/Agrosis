@@ -1,0 +1,45 @@
+spring:
+  application:
+    name: agro-backend
+
+  # La app se conecta con un rol SIN BYPASSRLS: la RLS de PostgreSQL aplica siempre.
+  datasource:
+    url: ${AGRO_DB_URL:jdbc:postgresql://localhost:5432/agro}
+    username: ${AGRO_DB_APP_USER:agro_app}
+    password: ${AGRO_DB_APP_PASSWORD:agro_app_dev}
+
+  # Flyway usa el rol dueño del esquema (superusuario en dev, rol con BYPASSRLS en prod).
+  flyway:
+    user: ${AGRO_DB_OWNER_USER:postgres}
+    password: ${AGRO_DB_OWNER_PASSWORD:postgres}
+    placeholders:
+      appRole: ${spring.datasource.username}
+      appPassword: ${spring.datasource.password}
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+
+  mvc:
+    problemdetails:
+      enabled: true
+
+agro:
+  jwt:
+    # Solo para desarrollo local. En cualquier otro entorno definir AGRO_JWT_SECRET (>= 32 bytes).
+    secreto: ${AGRO_JWT_SECRET:dev-local-NO-usar-en-produccion-0123456789abcdef}
+    expiracion: 12h
+    emisor: agro-backend
+  cors:
+    origenes: ${AGRO_CORS_ORIGENES:http://localhost:[*],http://127.0.0.1:[*]}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health

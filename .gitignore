@@ -1,0 +1,13 @@
+# IDE / SO
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Configuración local de Claude Code
+.claude/settings.local.json
+
+# Variables de entorno locales
+.env
+.env.*
