@@ -120,9 +120,30 @@ Tokens y tema: `frontend/lib/ui/tema.dart`. Antes de crear un color o un radio n
 | GET | `/api/establecimientos` | autenticado (filtra por rol) |
 | POST | `/api/establecimientos` | ADMIN, GERENTE |
 | GET | `/api/tipos-bioma` | autenticado |
+| GET | `/api/especies` · `/api/razas?especieId=1` | autenticado |
+| GET/POST | `/api/establecimientos/{id}/rodeos` | lectura según acceso; crear: ADMIN, GERENTE |
+| GET | `/api/establecimientos/{id}/animales[?incluirBajas=true]` | acceso al establecimiento |
+| POST | `/api/establecimientos/{id}/animales` | acceso + escritura (no CONSULTA) |
+| GET | `/api/animales/{id}` | ficha completa + historial |
+| POST | `/api/animales/{id}/eventos` | acceso + escritura; devuelve la ficha recalculada |
 
-### Siguiente: Fase 2
-`produccion` con bovinos: `especie`, `raza`, `rodeo`, `animal` (con `qr_token`), `evento_animal` como hypertable de TimescaleDB (PK debe incluir `fecha`), estado derivado de eventos. Pantalla Flutter: detalle de establecimiento → lista de animales → alta de evento.
+### Fase 2 — hecha (bovinos, manejo individual)
+- **Migración V2**: `especie` (las 8 especies con `manejo_individual` / `manejo_lote`), `raza` (global con `cliente_id NULL` + propias), `rodeo`, `animal`, `evento_animal`.
+- **`evento_animal`** es hypertable (chunks de 3 meses, PK `(id, fecha)`), con RLS. **Inmutable en la BD**: `agro_app` no tiene `UPDATE`/`DELETE`. Las correcciones se hacen con un evento `ANULACION` (`datos.eventoId`), nunca editando.
+- **Estado derivado**: las columnas de proyección de `animal` (`estado`, `peso_actual_kg`, `estado_reproductivo`, `numero_partos`, `rodeo_id`, `destetado`, `fecha_baja`…) las recalcula `ProyeccionAnimal` **desde el historial completo** en cada evento, nunca de forma incremental: así un evento offline con fecha anterior deja el estado correcto. No escribir esas columnas desde otro lugar.
+- **Categoría bovina** (`CategoriaBovina`: becerro/a, maute/a, novillo/a, toro, vaca) se calcula **al leer**, porque depende de la edad.
+- **Inventario inicial**: las hembras compradas o de inventario pueden traer `partosPrevios` en el alta (va en `datos` del INGRESO); sin eso, una vaca adulta saldría como novilla.
+- **Idempotencia offline**: el cliente puede mandar el `id` del evento; un reintento con el mismo id devuelve la ficha sin duplicar. Flutter ya genera el id (`core/uuid.dart`).
+- **`datos` (jsonb)** se filtra con una lista blanca de claves por tipo de evento (`AnimalService.DATOS_PERMITIDOS`). Al agregar un dato nuevo, agregarlo ahí.
+- **Autorización por establecimiento**: `establecimiento.AccesoEstablecimiento` (`verificarLectura` / `verificarEscritura`). Todo módulo de campo nuevo debe pasar por ahí; responde 404 si el establecimiento es ajeno o no está asignado.
+- **Flutter**: detalle del establecimiento (resumen del hato con filtros por categoría, búsqueda), ficha del animal (indicadores: peso, GDP, reproducción; historial con anulación), alta de animal (con creación de rodeo) y registro de eventos por tipo. Las listas largas usan `FilaTranslucida` (sin blur) en vez de `PanelVidrio`.
+
+### Pendiente / siguiente
+- **Manejo por lote**: `lote` + `evento_lote` (hypertable) para porcinos de levante/engorde, aves y patos.
+- **Gestión de usuarios**: invitar OPERADOR/CONSULTA y asignarlos a establecimientos (hoy solo existe el ADMIN del registro).
+- **Offline real en Flutter** (Drift): cola local de eventos con `sincronizado = false`; el backend ya es idempotente.
+- **Venta → guía SIGMAV**: hoy la guía es un texto libre en `datos.guiaMovilizacion`; enlazar con `sanidad.GuiaMovilizacion` cuando exista ese módulo.
+- Paginación del listado de animales cuando un establecimiento supere unos miles de cabezas.
 
 ## Cómo correr
 
