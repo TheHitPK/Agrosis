@@ -30,10 +30,13 @@ public class ProduccionController {
 
     private final AnimalService animales;
     private final CatalogoProduccionService catalogo;
+    private final IndicadoresPesoService indicadores;
 
-    public ProduccionController(AnimalService animales, CatalogoProduccionService catalogo) {
+    public ProduccionController(AnimalService animales, CatalogoProduccionService catalogo,
+                                IndicadoresPesoService indicadores) {
         this.animales = animales;
         this.catalogo = catalogo;
+        this.indicadores = indicadores;
     }
 
     // ---- Catálogos ----
@@ -57,6 +60,15 @@ public class ProduccionController {
     @ResponseStatus(HttpStatus.CREATED)
     public RodeoDto crearRodeo(@PathVariable UUID establecimientoId, @Valid @RequestBody RodeoRequest req) {
         return catalogo.crearRodeo(establecimientoId, req);
+    }
+
+    // ---- Indicadores ----
+    @GetMapping("/establecimientos/{establecimientoId}/indicadores/peso")
+    public IndicadoresPesoService.IndicadoresPeso indicadoresPeso(
+            @PathVariable UUID establecimientoId,
+            @RequestParam(defaultValue = "MES") IndicadoresPesoService.Periodo periodo,
+            @RequestParam(required = false) UUID rodeoId) {
+        return indicadores.calcular(establecimientoId, periodo, rodeoId);
     }
 
     // ---- Animales ----
