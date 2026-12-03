@@ -91,6 +91,18 @@ Las fases 1–3 están hechas. La fase 5 se parte en dos: el registro interno de
 - **Costo y ganancia por animal**: precio de compra + gastos prorrateados (5a) + tratamientos, contra el valor estimado (peso × USD/kg de referencia).
 - **Peso estimado con la cámara del teléfono**: es visión por computadora (servicio de IA, fase 6). Paso intermedio barato: estimación por perímetro torácico (cinta bovinométrica).
 
+**Orden confirmado (dic 2026)** para los pedidos de arriba: 1) sanidad + ficha completa ✅, 2) foto y QR, 3) costo y ganancia por animal, 4) peso con cinta (ya) y con cámara (con el servicio de IA).
+
+### Fase 4 (sanidad) — hecha
+- **Migración V4**: tipos `VACUNACION`, `DESPARASITACION`, `TRATAMIENTO`, `REVISION` en `evento_animal`; tabla `producto_sanitario` (botiquín por cliente: retiro carne/leche en días, costo por unidad) con RLS; columnas de proyección en `animal`: `retiro_carne_hasta`, `retiro_leche_hasta`, `condicion_corporal`, `apetito`, `fecha_ultima_revision`.
+- **Lo sanitario son eventos del animal** (mismo historial, inmutables, anulables, offline). Las aplicaciones de productos **solo** entran por `POST /api/establecimientos/{id}/sanidad/aplicaciones` (`SanidadService`), que copia al evento el nombre del producto, calcula `retiroCarneHasta`/`retiroLecheHasta` y el costo; `POST /api/animales/{id}/eventos` las rechaza. `REVISION` sí entra por `/eventos`.
+- **Aplicación masiva**: a una lista de animales, un rodeo o todo el establecimiento. Id de evento = `UUID.nameUUIDFromBytes(loteId + ":" + animalId)` → reenviar el lote no duplica.
+- **Retiro**: la proyección toma el retiro más lejano de las aplicaciones no anuladas. `VENTA` se rechaza (409) mientras dure el retiro de carne.
+- **Reproducción**: `SERVICIO` acepta `datos.toroId` (macho de la misma especie); al registrar el `PARTO` con cría, `padre_id` se toma del último servicio con toro. La ficha del macho muestra servicios y crías; la de la hembra, la cría al pie (viva, sin destetar, < 10 meses).
+- **Agenda**: `GET /api/establecimientos/{id}/sanidad/agenda?dias=30` → próximas dosis (la última aplicación de cada producto manda; incluye vencidas de 60 días) y animales en retiro. Botiquín: `GET/POST /api/sanidad/productos`.
+- `AnimalService.registrar(animal, evento, usuario)` es el núcleo reutilizable (propagación MANDATORY, sin armar la ficha); `registrarEvento` es el endpoint público.
+- Flutter: `features/sanidad/` (pantalla Sanidad, formulario de aplicación, alta de producto); panel Salud en la ficha. Ojo: el tema da ancho completo a `FilledButton`; dentro de una `Row` hay que pasarle `minimumSize`.
+
 ### Fase 5a — hecha (finanzas internas)
 - **Migración V3**: `contacto`, `comprobante` (tipo COMPRA; VENTA reservado para la 5b) e `item_comprobante`, con RLS. La BD niega `DELETE` sobre comprobantes y `UPDATE`/`DELETE` sobre sus líneas: un gasto se **anula** con motivo, nunca se borra ni se edita.
 - **Montos**: cada línea guarda `monto` (moneda del comprobante, con IVA 0/8/16/31) y `monto_usd` (VES ÷ tasa BCV del comprobante). Todos los reportes suman `monto_usd`. La tasa BCV se escribe a mano (la app propone la última usada); integrar la publicación del BCV queda pendiente.
