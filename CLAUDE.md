@@ -85,6 +85,23 @@ Las fases 1–3 están hechas. La fase 5 se parte en dos: el registro interno de
 3. **Pendientes de la fase 2** (gestión de usuarios, manejo por lote) y **resto de la fase 4** (potreros, agua, pastoreo, activos).
 4. **5b — Emisión SENIAT** (`EmisorFiscal`): cuando se elija el proveedor de imprenta digital o la máquina fiscal.
 
+**Pedidos del usuario (dic 2026), pendientes de ubicar en el orden:**
+- **Ficha completa del animal**: revisiones veterinarias, vacunas, antiparasitarios, tratamientos y medicamentos (con retiro), si está comiendo / condición corporal, lactancia (amamantando), y en machos las preñeces atribuidas como toro padre. Casi todo es **fase 4 (sanidad)**.
+- **Foto del animal con su arete** en la ficha y **QR en el arete** que al escanearlo abre la ficha (`animal.qr_token` ya existe). Requiere almacenamiento de archivos y lector QR en la app. Se adelanta de la fase 6.
+- **Costo y ganancia por animal**: precio de compra + gastos prorrateados (5a) + tratamientos, contra el valor estimado (peso × USD/kg de referencia).
+- **Peso estimado con la cámara del teléfono**: es visión por computadora (servicio de IA, fase 6). Paso intermedio barato: estimación por perímetro torácico (cinta bovinométrica).
+
+### Fase 5a — hecha (finanzas internas)
+- **Migración V3**: `contacto`, `comprobante` (tipo COMPRA; VENTA reservado para la 5b) e `item_comprobante`, con RLS. La BD niega `DELETE` sobre comprobantes y `UPDATE`/`DELETE` sobre sus líneas: un gasto se **anula** con motivo, nunca se borra ni se edita.
+- **Montos**: cada línea guarda `monto` (moneda del comprobante, con IVA 0/8/16/31) y `monto_usd` (VES ÷ tasa BCV del comprobante). Todos los reportes suman `monto_usd`. La tasa BCV se escribe a mano (la app propone la última usada); integrar la publicación del BCV queda pendiente.
+- **Duplicados**: índice único parcial impide cargar dos veces la misma factura (proveedor + número) mientras esté vigente.
+- **Ventas**: no hay tabla propia todavía; salen de los eventos `VENTA` de `evento_animal` (`datos.precioUsd`, `comprador`, `guiaMovilizacion`), sin los anulados. La 5b les dará comprobante fiscal.
+- **Acceso**: todo `FinanzasController` es `hasAnyRole('ADMIN','GERENTE')`. Un gasto puede ser "general" (`establecimiento_id` NULL); al filtrar por finca los generales no aparecen.
+- **Compartido**: `reportes.Periodo` (semana/mes/año, rangos) lo usan finanzas e índices de peso; `tenant.Rif.normalizar`.
+- Endpoints: `GET/POST /api/contactos`, `GET/POST /api/finanzas/gastos`, `GET /api/finanzas/gastos/{id}`, `POST /api/finanzas/gastos/{id}/anular`, `GET /api/finanzas/tasa-reciente`, `GET /api/finanzas/ventas`, `GET /api/finanzas/resumen?periodo=&establecimientoId=`.
+- Flutter: `features/finanzas/` y navegación inferior Fincas/Finanzas (`features/shell_page.dart`). Números: usar siempre `leerNumero` (acepta "1.500", "0.5" y "1.234,5") y `formatearMonto` para dinero.
+- Pendiente de la 5a: adjuntar foto/PDF de la factura (necesita el mismo almacenamiento de archivos que las fotos de animales), IGTF, gasto imputado a rodeo o animal.
+
 ## Qué NO hacer
 
 - No construir microservicios "por si acaso" fuera de los 3 puertos ya identificados.
