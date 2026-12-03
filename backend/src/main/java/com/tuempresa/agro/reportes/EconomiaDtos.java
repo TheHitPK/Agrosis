@@ -60,7 +60,9 @@ public final class EconomiaDtos {
             List<String> avisos) {
     }
 
-    public record Totales(int animales, BigDecimal costoUsd, BigDecimal valorUsd, BigDecimal gananciaUsd) {
+    public record Totales(int animales, BigDecimal costoUsd, BigDecimal valorUsd, BigDecimal gananciaUsd,
+                          /** Animales con datos faltantes (sin costo inicial, peso o precio): el total no es exacto. */
+                          int incompletos) {
     }
 
     public record EconomiaHato(

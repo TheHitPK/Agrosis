@@ -80,7 +80,9 @@ public class EconomiaAnimalService {
         for (Animal a : c.animales) {
             filas.add(c.economia(a, false));
         }
+        // Activos primero; dentro, los de datos completos antes: sin costo inicial la ganancia sale inflada.
         filas.sort(Comparator.comparing((EconomiaAnimal e) -> e.estado() != Animal.Estado.ACTIVO)
+                .thenComparing(e -> !e.avisos().isEmpty())
                 .thenComparing(EconomiaAnimal::gananciaUsd, Comparator.nullsLast(Comparator.reverseOrder())));
         return new EconomiaHato(
                 totales(filas.stream().filter(e -> e.estado() == Animal.Estado.ACTIVO).toList()),
@@ -352,7 +354,8 @@ public class EconomiaAnimalService {
                 ganancia = ganancia.add(e.gananciaUsd());
             }
         }
-        return new Totales(filas.size(), usd(costo), usd(valor), usd(ganancia));
+        int incompletos = (int) filas.stream().filter(e -> !e.avisos().isEmpty()).count();
+        return new Totales(filas.size(), usd(costo), usd(valor), usd(ganancia), incompletos);
     }
 
     static long solape(LocalDate a1, LocalDate a2, LocalDate b1, LocalDate b2) {
