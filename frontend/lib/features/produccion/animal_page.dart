@@ -8,6 +8,8 @@ import '../../ui/graficas.dart';
 import '../../ui/tema.dart';
 import '../../ui/vidrio.dart';
 import '../establecimientos/establecimiento.dart';
+import '../identificacion/foto_animal.dart';
+import '../identificacion/qr_animal.dart';
 import '../sanidad/aplicacion_sheet.dart';
 import 'modelos.dart';
 import 'nuevo_evento_sheet.dart';
@@ -104,6 +106,14 @@ class _AnimalPageState extends State<AnimalPage> {
     }
   }
 
+  Future<void> _cambiarFoto() async {
+    final nuevo = await cambiarFotoAnimal(context, api: _api, animalId: widget.animalId);
+    if (nuevo != null && mounted) {
+      setState(() => _detalle = nuevo);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Foto guardada')));
+    }
+  }
+
   void _abrirOtro(String id) {
     Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => AnimalPage(sesion: widget.sesion, animalId: id, establecimiento: widget.establecimiento),
@@ -119,6 +129,14 @@ class _AnimalPageState extends State<AnimalPage> {
     return PantallaHierbas(
       titulo: d?.animal.titulo ?? 'Animal',
       subtitulo: d == null ? null : [d.animal.categoria, d.animal.raza?.nombre].whereType<String>().join(' · '),
+      acciones: [
+        if (d?.qrUrl != null)
+          IconButton(
+            tooltip: 'QR del arete',
+            icon: const Icon(Icons.qr_code_2_rounded),
+            onPressed: () => mostrarQrAnimal(context, detalle: d!, finca: widget.establecimiento.nombre),
+          ),
+      ],
       botonFlotante: d != null && activo && puedeEscribir
           ? FloatingActionButton.extended(
               onPressed: _registrarEvento,
@@ -149,6 +167,12 @@ class _AnimalPageState extends State<AnimalPage> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
+                              CabeceraFoto(
+                                api: _api,
+                                animal: d.animal,
+                                alCambiar: puedeEscribir && activo ? _cambiarFoto : null,
+                              ),
+                              const SizedBox(height: AgroEspacio.m),
                               _Ficha(detalle: d, alAbrir: _abrirOtro),
                               const SizedBox(height: AgroEspacio.m),
                               _Indicadores(detalle: d),
@@ -471,23 +495,35 @@ class _PanelSalud extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(children: [
-            Expanded(child: Text('Salud', style: t.titleMedium)),
-            if (alRevisar != null)
-              TextButton.icon(
-                onPressed: alRevisar,
-                icon: const Icon(Icons.health_and_safety_outlined, size: 18),
-                label: const Text('Revisión'),
+          // En teléfonos angostos los botones bajan a otra línea en vez de desbordar.
+          Wrap(
+            spacing: AgroEspacio.s,
+            runSpacing: AgroEspacio.xs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            alignment: WrapAlignment.spaceBetween,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(right: AgroEspacio.m),
+                child: Text('Salud', style: t.titleMedium),
               ),
-            if (alAplicar != null)
-              FilledButton.tonalIcon(
-                onPressed: alAplicar,
-                // El tema da ancho completo a los FilledButton; dentro de una fila va compacto.
-                style: FilledButton.styleFrom(minimumSize: const Size(48, 44)),
-                icon: const Icon(Icons.vaccines_outlined, size: 18),
-                label: const Text('Aplicar medicamento'),
-              ),
-          ]),
+              Wrap(spacing: AgroEspacio.xs, children: [
+                if (alRevisar != null)
+                  TextButton.icon(
+                    onPressed: alRevisar,
+                    icon: const Icon(Icons.health_and_safety_outlined, size: 18),
+                    label: const Text('Revisión'),
+                  ),
+                if (alAplicar != null)
+                  FilledButton.tonalIcon(
+                    onPressed: alAplicar,
+                    // El tema da ancho completo a los FilledButton; dentro de una fila va compacto.
+                    style: FilledButton.styleFrom(minimumSize: const Size(48, 44)),
+                    icon: const Icon(Icons.vaccines_outlined, size: 18),
+                    label: const Text('Aplicar medicamento'),
+                  ),
+              ]),
+            ],
+          ),
           const SizedBox(height: AgroEspacio.s),
           if (enRetiro)
             Container(

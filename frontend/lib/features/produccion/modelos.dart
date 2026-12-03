@@ -145,6 +145,8 @@ class Animal {
     this.estadoReproductivo,
     this.retiroCarneHasta,
     this.condicionCorporal,
+    this.fotoId,
+    this.establecimientoId,
   });
 
   factory Animal.desdeJson(Map<String, dynamic> j) => Animal(
@@ -162,7 +164,12 @@ class Animal {
         estadoReproductivo: EstadoReproductivo.desde(j['estadoReproductivo'] as String?),
         retiroCarneHasta: _fecha(j['retiroCarneHasta']),
         condicionCorporal: (j['condicionCorporal'] as num?)?.toDouble(),
+        fotoId: j['fotoId'] as String?,
+        establecimientoId: j['establecimientoId'] as String?,
       );
+
+  /// Finca del animal (para abrir la ficha desde el lector de QR).
+  final String? establecimientoId;
 
   final String id;
   final String identificacion;
@@ -180,6 +187,9 @@ class Animal {
   /// No null = en retiro de carne hoy (no se puede vender para consumo).
   final DateTime? retiroCarneHasta;
   final double? condicionCorporal;
+
+  /// Foto con el arete (se descarga de /api/archivos/{fotoId}).
+  final String? fotoId;
 
   String get titulo => nombre == null ? identificacion : '$identificacion · $nombre';
 }
@@ -289,10 +299,12 @@ class AnimalDetalle {
     this.amamantando,
     this.diasAmamantando,
     this.comoPadre,
+    this.qrUrl,
   });
 
   factory AnimalDetalle.desdeJson(Map<String, dynamic> j) => AnimalDetalle(
         animal: Animal.desdeJson(j['animal'] as Map<String, dynamic>),
+        qrUrl: j['qrUrl'] as String?,
         fechaNacimiento: _fecha(j['fechaNacimiento']),
         origen: Origen.desde(j['origen'] as String),
         madre: j['madre'] == null ? null : AnimalRef.desdeJson(j['madre'] as Map<String, dynamic>),
@@ -313,6 +325,9 @@ class AnimalDetalle {
       );
 
   final Animal animal;
+
+  /// Lo que va impreso en el QR del arete.
+  final String? qrUrl;
   final DateTime? fechaNacimiento;
   final Origen origen;
   final AnimalRef? madre;

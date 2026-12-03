@@ -7,6 +7,7 @@ import '../../ui/fondo_hierbas.dart';
 import '../../ui/marca.dart';
 import '../../ui/tema.dart';
 import '../../ui/vidrio.dart';
+import '../identificacion/qr_animal.dart';
 import '../produccion/establecimiento_page.dart';
 import 'establecimiento.dart';
 import 'nuevo_establecimiento_sheet.dart';
@@ -69,7 +70,13 @@ class _InicioPageState extends State<InicioPage> {
             child: CustomScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
-                SliverToBoxAdapter(child: _Encabezado(perfil: perfil, alCerrar: widget.sesion.cerrar)),
+                SliverToBoxAdapter(child: _Encabezado(
+                  perfil: perfil,
+                  alCerrar: widget.sesion.cerrar,
+                  alEscanear: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                    builder: (_) => EscanerQrPage(sesion: widget.sesion),
+                  )),
+                )),
                 SliverPadding(
                   padding: const EdgeInsets.fromLTRB(AgroEspacio.l, AgroEspacio.m, AgroEspacio.l, AgroEspacio.s),
                   sliver: SliverToBoxAdapter(child: Text('Establecimientos', style: t.headlineSmall)),
@@ -132,10 +139,11 @@ class _InicioPageState extends State<InicioPage> {
 }
 
 class _Encabezado extends StatelessWidget {
-  const _Encabezado({required this.perfil, required this.alCerrar});
+  const _Encabezado({required this.perfil, required this.alCerrar, required this.alEscanear});
 
   final Perfil perfil;
   final VoidCallback alCerrar;
+  final VoidCallback alEscanear;
 
   @override
   Widget build(BuildContext context) {
@@ -157,6 +165,7 @@ class _Encabezado extends StatelessWidget {
               ],
             ),
           ),
+          IconButton(tooltip: 'Escanear arete (QR)', icon: const Icon(Icons.qr_code_scanner_rounded), onPressed: alEscanear),
           IconButton(tooltip: 'Cerrar sesión', icon: const Icon(Icons.logout_rounded), onPressed: alCerrar),
         ],
       ),

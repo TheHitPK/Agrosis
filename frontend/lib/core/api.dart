@@ -42,6 +42,32 @@ class ApiClient {
   Future<dynamic> post(String ruta, Map<String, dynamic> cuerpo) =>
       _enviar(() => _http.post(_uri(ruta), headers: _cabeceras(), body: jsonEncode(cuerpo)));
 
+  /// Descarga binaria (fotos). Las imágenes van con el token, por eso no se usa Image.network.
+  Future<Uint8List> bytes(String ruta) async {
+    final http.Response r;
+    try {
+      r = await _http.get(_uri(ruta), headers: {if (token != null) 'Authorization': 'Bearer $token'})
+          .timeout(const Duration(seconds: 30));
+    } catch (_) {
+      throw ApiException(0, 'No se pudo descargar la imagen.');
+    }
+    if (r.statusCode == 200) return r.bodyBytes;
+    if (r.statusCode == 401 && token != null) alExpirarSesion?.call();
+    throw ApiException(r.statusCode, 'No se pudo descargar la imagen (${r.statusCode}).');
+  }
+
+  /// Sube un archivo como multipart/form-data en el campo [campo].
+  Future<dynamic> subir(String ruta, String campo, Uint8List datos, String nombreArchivo) =>
+      _enviar(() async {
+        final pedido = http.MultipartRequest('POST', _uri(ruta))
+          ..headers.addAll({
+            'Accept': 'application/json',
+            if (token != null) 'Authorization': 'Bearer $token',
+          })
+          ..files.add(http.MultipartFile.fromBytes(campo, datos, filename: nombreArchivo));
+        return http.Response.fromStream(await _http.send(pedido));
+      }, espera: const Duration(seconds: 90));
+
   Uri _uri(String ruta) => Uri.parse('$baseUrl$ruta');
 
   Map<String, String> _cabeceras() => {
@@ -50,10 +76,11 @@ class ApiClient {
         if (token != null) 'Authorization': 'Bearer $token',
       };
 
-  Future<dynamic> _enviar(Future<http.Response> Function() peticion) async {
+  Future<dynamic> _enviar(Future<http.Response> Function() peticion,
+      {Duration espera = const Duration(seconds: 20)}) async {
     final http.Response r;
     try {
-      r = await peticion().timeout(const Duration(seconds: 20));
+      r = await peticion().timeout(espera);
     } on TimeoutException {
       throw ApiException(0, 'El servidor tardó demasiado en responder. Intenta de nuevo.');
     } catch (_) {

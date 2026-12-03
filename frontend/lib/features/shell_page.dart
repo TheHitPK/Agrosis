@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/sesion.dart';
 import 'establecimientos/inicio_page.dart';
+import 'identificacion/qr_animal.dart';
 import 'finanzas/finanzas_page.dart';
 
 /// Navegación principal. ADMIN y GERENTE ven además Finanzas; el resto, solo sus fincas.
@@ -16,6 +17,18 @@ class ShellPage extends StatefulWidget {
 
 class _ShellPageState extends State<ShellPage> {
   int _indice = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    final token = qrPendiente;
+    if (token != null) {
+      qrPendiente = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) abrirAnimalPorQr(context, widget.sesion, token);
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {

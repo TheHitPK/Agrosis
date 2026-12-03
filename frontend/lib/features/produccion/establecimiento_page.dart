@@ -6,6 +6,8 @@ import '../../ui/componentes.dart';
 import '../../ui/tema.dart';
 import '../../ui/vidrio.dart';
 import '../establecimientos/establecimiento.dart';
+import '../identificacion/foto_animal.dart';
+import '../identificacion/qr_animal.dart';
 import '../sanidad/sanidad_page.dart';
 import 'animal_page.dart';
 import 'indicadores_peso_page.dart';
@@ -97,6 +99,18 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
       titulo: widget.establecimiento.nombre,
       subtitulo: widget.establecimiento.ubicacionTexto,
       acciones: [
+        IconButton(
+          tooltip: 'Escanear arete (QR)',
+          icon: const Icon(Icons.qr_code_scanner_rounded),
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => EscanerQrPage(sesion: widget.sesion),
+          )),
+        ),
+        IconButton(
+          tooltip: 'Imprimir etiquetas QR',
+          icon: const Icon(Icons.print_outlined),
+          onPressed: () => imprimirHojaEtiquetas(context, api: widget.sesion.api, finca: widget.establecimiento),
+        ),
         IconButton(
           tooltip: 'Sanidad: dosis pendientes, retiros y botiquín',
           icon: const Icon(Icons.health_and_safety_outlined),
@@ -207,7 +221,7 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
                     sliver: SliverList.separated(
                       itemCount: visibles.length,
                       separatorBuilder: (_, _) => const SizedBox(height: AgroEspacio.s),
-                      itemBuilder: (_, i) => _FilaAnimal(visibles[i], alTocar: () => _abrir(visibles[i].id)),
+                      itemBuilder: (_, i) => _FilaAnimal(visibles[i], api: widget.sesion.api, alTocar: () => _abrir(visibles[i].id)),
                     ),
                   ),
               ],
@@ -300,9 +314,10 @@ class _Resumen extends StatelessWidget {
 }
 
 class _FilaAnimal extends StatelessWidget {
-  const _FilaAnimal(this.a, {required this.alTocar});
+  const _FilaAnimal(this.a, {required this.api, required this.alTocar});
 
   final Animal a;
+  final ApiClient api;
   final VoidCallback alTocar;
 
   @override
@@ -322,11 +337,7 @@ class _FilaAnimal extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: AgroEspacio.m, vertical: 12),
         child: Row(
           children: [
-            CircleAvatar(
-              radius: 20,
-              backgroundColor: esquema.primary.withValues(alpha: 0.12),
-              child: Icon(a.sexo.icono, color: esquema.primary, semanticLabel: a.sexo.etiqueta),
-            ),
+            FotoAnimal(api: api, animal: a, tamano: 44),
             const SizedBox(width: AgroEspacio.m),
             Expanded(
               child: Column(
