@@ -20,6 +20,22 @@ enum Periodo {
   final String singular;
 }
 
+/// Categorías bovinas (CategoriaBovina en el backend).
+enum Categoria {
+  vaca('VACA', 'Vacas'),
+  novilla('NOVILLA', 'Novillas'),
+  mauta('MAUTA', 'Mautas'),
+  becerra('BECERRA', 'Becerras'),
+  toro('TORO', 'Toros'),
+  novillo('NOVILLO', 'Novillos'),
+  maute('MAUTE', 'Mautes'),
+  becerro('BECERRO', 'Becerros');
+
+  const Categoria(this.codigo, this.etiqueta);
+  final String codigo;
+  final String etiqueta;
+}
+
 class PeriodoPeso {
   PeriodoPeso.desdeJson(Map<String, dynamic> j)
       : inicio = DateTime.parse(j['inicio'] as String),
@@ -77,6 +93,7 @@ class IndicadoresPesoPage extends StatefulWidget {
 class _IndicadoresPesoPageState extends State<IndicadoresPesoPage> {
   Periodo _periodo = Periodo.mes;
   String? _rodeoId;
+  Categoria? _categoria;
   List<Rodeo> _rodeos = const [];
   List<PeriodoPeso>? _datos;
   String? _error;
@@ -105,7 +122,9 @@ class _IndicadoresPesoPageState extends State<IndicadoresPesoPage> {
     // Se conserva el render anterior (atenuado) mientras llega el nuevo: sin saltos.
     setState(() => _cargando = true);
     try {
-      final q = 'periodo=${_periodo.codigo}${_rodeoId == null ? '' : '&rodeoId=$_rodeoId'}';
+      final q = 'periodo=${_periodo.codigo}'
+          '${_rodeoId == null ? '' : '&rodeoId=$_rodeoId'}'
+          '${_categoria == null ? '' : '&categoria=${_categoria!.codigo}'}';
       final j = await widget.sesion.api.get('$_ruta/indicadores/peso?$q') as Map<String, dynamic>;
       final lista = [for (final p in j['periodos'] as List<dynamic>) PeriodoPeso.desdeJson(p as Map<String, dynamic>)];
       if (mounted) {
@@ -174,11 +193,31 @@ class _IndicadoresPesoPageState extends State<IndicadoresPesoPage> {
 
   /// Una sola fila de filtros que gobierna todo lo de abajo.
   Widget _filtros() {
-    return Wrap(
-      spacing: AgroEspacio.m,
-      runSpacing: AgroEspacio.s,
-      crossAxisAlignment: WrapCrossAlignment.center,
+    final t = Theme.of(context).textTheme;
+    final esquema = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        Wrap(
+          spacing: AgroEspacio.m,
+          runSpacing: AgroEspacio.s,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: _controlesFiltro(),
+        ),
+        const SizedBox(height: AgroEspacio.s),
+        Text(
+          _categoria == null
+              ? 'Los pesos al nacer no entran en el peso promedio; sí sirven para calcular la ganancia del becerro.'
+              : 'Incluye a los animales que hoy son ${_categoria!.etiqueta.toLowerCase()}, '
+                  'también en los periodos en que aún tenían otra categoría.',
+          style: t.bodySmall?.copyWith(color: esquema.onSurfaceVariant),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _controlesFiltro() {
+    return [
         SegmentedButton<Periodo>(
           segments: [for (final p in Periodo.values) ButtonSegment(value: p, label: Text(p.etiqueta))],
           selected: {_periodo},
@@ -205,8 +244,23 @@ class _IndicadoresPesoPageState extends State<IndicadoresPesoPage> {
               },
             ),
           ),
-      ],
-    );
+        SizedBox(
+          width: 200,
+          child: DropdownButtonFormField<Categoria?>(
+            initialValue: _categoria,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Categoría', isDense: true),
+            items: [
+              const DropdownMenuItem<Categoria?>(value: null, child: Text('Todas')),
+              for (final c in Categoria.values) DropdownMenuItem<Categoria?>(value: c, child: Text(c.etiqueta)),
+            ],
+            onChanged: (v) {
+              setState(() => _categoria = v);
+              _cargar();
+            },
+          ),
+        ),
+      ];
   }
 
   Widget _contenido(List<PeriodoPeso> datos) {
