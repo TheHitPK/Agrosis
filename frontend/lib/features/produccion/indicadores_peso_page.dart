@@ -4,21 +4,12 @@ import '../../core/api.dart';
 import '../../core/sesion.dart';
 import '../../ui/componentes.dart';
 import '../../ui/graficas.dart';
+import '../../ui/periodos.dart';
+import '../../ui/tarjeta_indicador.dart';
 import '../../ui/tema.dart';
 import '../../ui/vidrio.dart';
 import '../establecimientos/establecimiento.dart';
 import 'modelos.dart';
-
-enum Periodo {
-  semana('SEMANA', 'Semanas', 'semana'),
-  mes('MES', 'Meses', 'mes'),
-  anio('ANIO', 'Años', 'año');
-
-  const Periodo(this.codigo, this.etiqueta, this.singular);
-  final String codigo;
-  final String etiqueta;
-  final String singular;
-}
 
 /// Categorías bovinas (CategoriaBovina en el backend).
 enum Categoria {
@@ -56,26 +47,6 @@ class PeriodoPeso {
   final double? variacionGdpKgDia;
   final double? variacionPesoPct;
 }
-
-const _meses = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
-const _mesesLargos = [
-  'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
-  'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
-];
-
-/// Etiqueta corta para el eje: "13/04", "abr", "2026".
-String etiquetaCorta(Periodo p, DateTime d) => switch (p) {
-      Periodo.semana => '${dosDigitos(d.day)}/${dosDigitos(d.month)}',
-      Periodo.mes => d.month == 1 ? '${_meses[0]} ${d.year % 100}' : _meses[d.month - 1],
-      Periodo.anio => '${d.year}',
-    };
-
-/// Etiqueta completa: "semana del 13/04/2026", "abril 2026", "2026".
-String etiquetaLarga(Periodo p, DateTime d) => switch (p) {
-      Periodo.semana => 'semana del ${formatearFecha(d)}',
-      Periodo.mes => '${_mesesLargos[d.month - 1]} ${d.year}',
-      Periodo.anio => '${d.year}',
-    };
 
 String _gdp(double v) => '${v >= 0 ? '+' : ''}${formatearNumero(v, decimales: 3)}';
 
@@ -271,7 +242,7 @@ class _IndicadoresPesoPageState extends State<IndicadoresPesoPage> {
     final iPeso = ultimoCon((p) => p.pesoPromedioKg != null);
     final iPesajes = ultimoCon((p) => p.pesajes > 0);
     String? vs(int i) => i > 0 ? 'vs ${etiquetaLarga(_periodo, datos[i - 1].inicio)}' : null;
-    String periodoDe(int i) => _capitalizar(etiquetaLarga(_periodo, datos[i].inicio));
+    String periodoDe(int i) => capitalizar(etiquetaLarga(_periodo, datos[i].inicio));
 
     final gdp = iGdp >= 0 ? datos[iGdp] : null;
     final peso = datos[iPeso];
@@ -282,7 +253,7 @@ class _IndicadoresPesoPageState extends State<IndicadoresPesoPage> {
       children: [
         LayoutBuilder(builder: (context, c) {
           final tarjetas = [
-            _TarjetaIndice(
+            TarjetaIndicador(
               etiqueta: 'Ganancia diaria promedio',
               periodo: gdp == null ? null : periodoDe(iGdp),
               valor: gdp == null ? '—' : '${_gdp(gdp.gdpPromedioKgDia!)} kg/día',
@@ -291,7 +262,7 @@ class _IndicadoresPesoPageState extends State<IndicadoresPesoPage> {
               vs: gdp == null ? null : vs(iGdp),
               nota: gdp == null ? 'Requiere dos pesajes de un mismo animal' : null,
             ),
-            _TarjetaIndice(
+            TarjetaIndicador(
               etiqueta: 'Peso promedio',
               periodo: periodoDe(iPeso),
               valor: '${formatearNumero(peso.pesoPromedioKg!)} kg',
@@ -301,7 +272,7 @@ class _IndicadoresPesoPageState extends State<IndicadoresPesoPage> {
                   : '${peso.variacionPesoPct! >= 0 ? '+' : ''}${formatearNumero(peso.variacionPesoPct!)} %',
               vs: vs(iPeso),
             ),
-            _TarjetaIndice(
+            TarjetaIndicador(
               etiqueta: 'Animales pesados',
               periodo: periodoDe(iPesajes),
               valor: '${pesajes.animales}',
@@ -347,7 +318,7 @@ class _IndicadoresPesoPageState extends State<IndicadoresPesoPage> {
     List<String> tooltip(int i) {
       final p = datos[i];
       return [
-        _capitalizar(etiquetaLarga(_periodo, p.inicio)),
+        capitalizar(etiquetaLarga(_periodo, p.inicio)),
         if (p.gdpPromedioKgDia != null) 'GDP ${_gdp(p.gdpPromedioKgDia!)} kg/día',
         if (p.variacionGdpKgDia != null) 'vs anterior ${_gdp(p.variacionGdpKgDia!)} kg/día',
         if (p.pesoPromedioKg != null) 'Peso promedio ${formatearNumero(p.pesoPromedioKg!)} kg',
@@ -436,7 +407,7 @@ class _IndicadoresPesoPageState extends State<IndicadoresPesoPage> {
           rows: [
             for (final p in datos.reversed)
               DataRow(cells: [
-                DataCell(Text(_capitalizar(etiquetaLarga(_periodo, p.inicio)))),
+                DataCell(Text(capitalizar(etiquetaLarga(_periodo, p.inicio)))),
                 DataCell(Text('${p.pesajes}', style: numeros)),
                 DataCell(Text('${p.animales}', style: numeros)),
                 DataCell(Text(o(p.pesoPromedioKg, formatearNumero), style: numeros)),
@@ -458,74 +429,3 @@ class _IndicadoresPesoPageState extends State<IndicadoresPesoPage> {
   }
 }
 
-String _capitalizar(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
-
-/// Indicador con variación contra el periodo anterior.
-/// La dirección se marca con icono + signo, no solo con color.
-class _TarjetaIndice extends StatelessWidget {
-  const _TarjetaIndice({
-    required this.etiqueta,
-    required this.valor,
-    this.periodo,
-    this.delta,
-    this.deltaTexto,
-    this.vs,
-    this.nota,
-  });
-
-  final String etiqueta;
-  final String valor;
-
-  /// Periodo al que corresponde el valor ("Noviembre 2026").
-  final String? periodo;
-  final double? delta;
-  final String? deltaTexto;
-  final String? vs;
-  final String? nota;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    final esquema = Theme.of(context).colorScheme;
-    final sube = (delta ?? 0) > 0;
-    final igual = delta == null || delta == 0;
-    final colorDelta = igual ? esquema.onSurfaceVariant : (sube ? esquema.primary : esquema.error);
-    final icono = igual ? Icons.trending_flat_rounded : (sube ? Icons.trending_up_rounded : Icons.trending_down_rounded);
-
-    return FilaTranslucida(
-      child: Padding(
-        padding: const EdgeInsets.all(AgroEspacio.m),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(periodo == null ? etiqueta : '$etiqueta · $periodo',
-                style: t.labelMedium?.copyWith(color: esquema.onSurfaceVariant)),
-            const SizedBox(height: AgroEspacio.xs),
-            Text(valor, style: t.headlineSmall?.copyWith(fontWeight: FontWeight.w600)),
-            const SizedBox(height: AgroEspacio.xs),
-            if (deltaTexto != null)
-              Row(
-                children: [
-                  Icon(icono, size: 18, color: colorDelta, semanticLabel: sube ? 'sube' : (igual ? 'igual' : 'baja')),
-                  const SizedBox(width: 4),
-                  Flexible(
-                    child: Text.rich(
-                      TextSpan(children: [
-                        TextSpan(text: deltaTexto, style: TextStyle(color: colorDelta, fontWeight: FontWeight.w600)),
-                        if (vs != null) TextSpan(text: ' $vs', style: TextStyle(color: esquema.onSurfaceVariant)),
-                      ]),
-                      style: t.bodySmall,
-                    ),
-                  ),
-                ],
-              )
-            else if (nota != null)
-              Text(nota!, style: t.bodySmall?.copyWith(color: esquema.onSurfaceVariant))
-            else if (vs != null)
-              Text('Sin datos para comparar $vs', style: t.bodySmall?.copyWith(color: esquema.onSurfaceVariant)),
-          ],
-        ),
-      ),
-    );
-  }
-}

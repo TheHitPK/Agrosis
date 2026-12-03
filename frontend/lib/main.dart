@@ -4,7 +4,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'core/api.dart';
 import 'core/sesion.dart';
 import 'features/auth/login_page.dart';
-import 'features/establecimientos/inicio_page.dart';
+import 'features/shell_page.dart';
 import 'ui/fondo_hierbas.dart';
 import 'ui/marca.dart';
 import 'ui/tema.dart';
@@ -38,7 +38,7 @@ class AgroApp extends StatelessWidget {
           child: switch (sesion.estado) {
             EstadoSesion.iniciando => const _Arranque(key: ValueKey('arranque')),
             EstadoSesion.anonima => LoginPage(key: const ValueKey('login'), sesion: sesion),
-            EstadoSesion.activa => InicioPage(key: ValueKey(sesion.perfil!.usuarioId), sesion: sesion),
+            EstadoSesion.activa => ShellPage(key: ValueKey(sesion.perfil!.usuarioId), sesion: sesion),
           },
         ),
       ),
