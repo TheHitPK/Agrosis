@@ -39,9 +39,11 @@ class _ShellPageState extends State<ShellPage> {
       // IndexedStack conserva el estado (scroll, filtros) al cambiar de sección.
       body: IndexedStack(
         index: _indice,
+        // HeroMode: la pestaña oculta también tiene botón flotante; sin esto los dos
+        // comparten la etiqueta de héroe por defecto y falla la animación al abrir otra pantalla.
         children: [
-          InicioPage(sesion: widget.sesion),
-          FinanzasPage(sesion: widget.sesion),
+          HeroMode(enabled: _indice == 0, child: InicioPage(sesion: widget.sesion)),
+          HeroMode(enabled: _indice == 1, child: FinanzasPage(sesion: widget.sesion)),
         ],
       ),
       bottomNavigationBar: NavigationBar(
