@@ -12,6 +12,7 @@ Future<AnimalDetalle?> mostrarNuevoEvento(
   required ApiClient api,
   required AnimalDetalle detalle,
   required String establecimientoId,
+  TipoEvento? tipoInicial,
 }) {
   return showModalBottomSheet<AnimalDetalle>(
     context: context,
@@ -19,16 +20,27 @@ Future<AnimalDetalle?> mostrarNuevoEvento(
     useSafeArea: true,
     showDragHandle: true,
     constraints: const BoxConstraints(maxWidth: 600),
-    builder: (_) => _FormularioEvento(api: api, detalle: detalle, establecimientoId: establecimientoId),
+    builder: (_) => _FormularioEvento(
+      api: api,
+      detalle: detalle,
+      establecimientoId: establecimientoId,
+      tipoInicial: tipoInicial,
+    ),
   );
 }
 
 class _FormularioEvento extends StatefulWidget {
-  const _FormularioEvento({required this.api, required this.detalle, required this.establecimientoId});
+  const _FormularioEvento({
+    required this.api,
+    required this.detalle,
+    required this.establecimientoId,
+    this.tipoInicial,
+  });
 
   final ApiClient api;
   final AnimalDetalle detalle;
   final String establecimientoId;
+  final TipoEvento? tipoInicial;
 
   @override
   State<_FormularioEvento> createState() => _FormularioEventoState();
@@ -47,7 +59,7 @@ class _FormularioEventoState extends State<_FormularioEvento> {
   /// Se genera una vez: si el envío falla y se reintenta, el backend no duplica.
   final String _idEvento = uuidV4();
 
-  TipoEvento _tipo = TipoEvento.pesada;
+  late TipoEvento _tipo = widget.tipoInicial ?? TipoEvento.pesada;
   DateTime _fecha = DateTime.now();
   String _tipoServicio = 'MONTA';
   String _resultado = 'PRENADA';
@@ -58,11 +70,25 @@ class _FormularioEventoState extends State<_FormularioEvento> {
   bool _enviando = false;
   String? _error;
 
+  // Revisión veterinaria
+  double? _condicion;
+  Apetito? _apetito;
+
+  // Servicio: toro del establecimiento (opcional; si no, texto libre)
+  List<Animal>? _toros;
+  String? _toroId;
+
   Animal get _animal => widget.detalle.animal;
 
   List<TipoEvento> get _tipos => TipoEvento.values
       .where((t) => t.usuario && (!t.soloHembras || _animal.sexo == Sexo.h))
       .toList();
+
+  @override
+  void initState() {
+    super.initState();
+    if (_tipo == TipoEvento.servicio) _cargarToros();
+  }
 
   @override
   void dispose() {
@@ -81,6 +107,20 @@ class _FormularioEventoState extends State<_FormularioEvento> {
       _numero.clear();
     });
     if (t == TipoEvento.cambioRodeo && _rodeos == null) _cargarRodeos();
+    if (t == TipoEvento.servicio && _toros == null) _cargarToros();
+  }
+
+  Future<void> _cargarToros() async {
+    try {
+      final r = await widget.api.get('/api/establecimientos/${widget.establecimientoId}/animales') as List<dynamic>;
+      if (!mounted) return;
+      setState(() => _toros = [
+            for (final x in r)
+              if ((x as Map<String, dynamic>)['sexo'] == 'M') Animal.desdeJson(x),
+          ]);
+    } on ApiException {
+      if (mounted) setState(() => _toros = const []);
+    }
   }
 
   Future<void> _cargarRodeos() async {
@@ -103,7 +143,18 @@ class _FormularioEventoState extends State<_FormularioEvento> {
   Map<String, dynamic> _datos() {
     String? texto(TextEditingController c) => c.text.trim().isEmpty ? null : c.text.trim();
     return switch (_tipo) {
-      TipoEvento.servicio => {'tipoServicio': _tipoServicio, 'toro': ?texto(_texto1)},
+      TipoEvento.servicio => {
+          'tipoServicio': _tipoServicio,
+          'toroId': ?_toroId,
+          if (_toroId == null) 'toro': ?texto(_texto1),
+        },
+      TipoEvento.revision => {
+          'condicionCorporal': ?_condicion,
+          'apetito': ?_apetito?.codigo,
+          'temperatura': ?_num(_numero.text),
+          'diagnostico': ?texto(_texto1),
+          'veterinario': ?texto(_texto2),
+        },
       TipoEvento.diagnosticoPrenez => {
           'resultado': _resultado,
           if (_resultado == 'PRENADA') 'mesesGestacion': ?_num(_numero.text),
@@ -254,9 +305,88 @@ class _FormularioEventoState extends State<_FormularioEvento> {
             showSelectedIcon: false,
           ),
           separador,
+          // Con un toro de la finca, la cría del próximo parto queda con su padre asignado.
+          if (_toros != null && _toros!.isNotEmpty && _tipoServicio == 'MONTA') ...[
+            DropdownButtonFormField<String?>(
+              initialValue: _toroId,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Toro',
+                helperText: 'La cría del próximo parto quedará como hija de este toro',
+              ),
+              items: [
+                const DropdownMenuItem<String?>(value: null, child: Text('Otro / no registrado')),
+                for (final t in _toros!) DropdownMenuItem<String?>(value: t.id, child: Text(t.titulo)),
+              ],
+              onChanged: (v) => setState(() => _toroId = v),
+            ),
+            separador,
+          ],
+          if (_toroId == null || _tipoServicio == 'IA') ...[
+            TextFormField(
+              controller: _texto1,
+              decoration:
+                  InputDecoration(labelText: _tipoServicio == 'IA' ? 'Pajuela / toro (opcional)' : 'Toro (opcional)'),
+            ),
+            separador,
+          ],
+        ];
+      case TipoEvento.revision:
+        return [
+          Text('Condición corporal: ${_condicion == null ? 'sin evaluar' : formatearNumero(_condicion!)}',
+              style: Theme.of(context).textTheme.titleSmall),
+          Slider(
+            value: _condicion ?? 3,
+            min: 1,
+            max: 5,
+            divisions: 16,
+            label: formatearNumero(_condicion ?? 3, decimales: 2),
+            onChanged: (v) => setState(() => _condicion = v),
+          ),
+          Text('1 = muy flaca · 3 = ideal · 5 = obesa', style: Theme.of(context).textTheme.bodySmall),
+          separador,
+          Text('¿Está comiendo?', style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: AgroEspacio.s),
+          SegmentedButton<Apetito?>(
+            segments: [for (final a in Apetito.values) ButtonSegment(value: a, label: Text(a.etiqueta))],
+            selected: {_apetito},
+            emptySelectionAllowed: true,
+            showSelectedIcon: false,
+            onSelectionChanged: (s) => setState(() => _apetito = s.isEmpty ? null : s.first),
+          ),
+          separador,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: TextFormField(
+                  controller: _numero,
+                  decoration: const InputDecoration(labelText: 'Temperatura (opcional)', suffixText: '°C'),
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  validator: (v) {
+                    if (v == null || v.trim().isEmpty) return null;
+                    final n = _num(v);
+                    return (n == null || n < 34 || n > 44) ? 'Entre 34 y 44' : null;
+                  },
+                ),
+              ),
+              const SizedBox(width: AgroEspacio.m),
+              Expanded(
+                child: TextFormField(
+                  controller: _texto2,
+                  decoration: const InputDecoration(labelText: 'Veterinario (opcional)'),
+                  textCapitalization: TextCapitalization.words,
+                ),
+              ),
+            ],
+          ),
+          separador,
           TextFormField(
             controller: _texto1,
-            decoration: InputDecoration(labelText: _tipoServicio == 'IA' ? 'Pajuela / toro (opcional)' : 'Toro (opcional)'),
+            decoration: const InputDecoration(labelText: 'Diagnóstico / hallazgos (opcional)'),
+            textCapitalization: TextCapitalization.sentences,
+            minLines: 1,
+            maxLines: 3,
           ),
           separador,
         ];

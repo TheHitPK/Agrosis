@@ -80,7 +80,12 @@ enum TipoEvento {
   observacion('OBSERVACION', 'Observación', Icons.notes_rounded),
   venta('VENTA', 'Venta', Icons.sell_outlined),
   muerte('MUERTE', 'Muerte', Icons.do_not_disturb_on_outlined),
-  anulacion('ANULACION', 'Anulación', Icons.undo_rounded, usuario: false);
+  anulacion('ANULACION', 'Anulación', Icons.undo_rounded, usuario: false),
+  revision('REVISION', 'Revisión veterinaria', Icons.health_and_safety_outlined),
+  // Aplicaciones de productos: se registran desde "Aplicar medicamento" (necesitan el botiquín).
+  vacunacion('VACUNACION', 'Vacunación', Icons.vaccines_outlined, usuario: false),
+  desparasitacion('DESPARASITACION', 'Desparasitación', Icons.bug_report_outlined, usuario: false),
+  tratamiento('TRATAMIENTO', 'Tratamiento', Icons.medication_outlined, usuario: false);
 
   const TipoEvento(this.codigo, this.etiqueta, this.icono, {this.soloHembras = false, this.usuario = true});
   final String codigo;
@@ -91,6 +96,8 @@ enum TipoEvento {
 
   /// Dar de baja al animal (se pide confirmación).
   bool get esBaja => this == venta || this == muerte;
+
+  bool get aplicaProducto => this == vacunacion || this == desparasitacion || this == tratamiento;
 
   static TipoEvento desde(String c) => TipoEvento.values.firstWhere((t) => t.codigo == c);
 }
@@ -136,6 +143,8 @@ class Animal {
     this.pesoActualKg,
     this.fechaUltimoPeso,
     this.estadoReproductivo,
+    this.retiroCarneHasta,
+    this.condicionCorporal,
   });
 
   factory Animal.desdeJson(Map<String, dynamic> j) => Animal(
@@ -151,6 +160,8 @@ class Animal {
         pesoActualKg: (j['pesoActualKg'] as num?)?.toDouble(),
         fechaUltimoPeso: _fecha(j['fechaUltimoPeso']),
         estadoReproductivo: EstadoReproductivo.desde(j['estadoReproductivo'] as String?),
+        retiroCarneHasta: _fecha(j['retiroCarneHasta']),
+        condicionCorporal: (j['condicionCorporal'] as num?)?.toDouble(),
       );
 
   final String id;
@@ -166,7 +177,68 @@ class Animal {
   final DateTime? fechaUltimoPeso;
   final EstadoReproductivo? estadoReproductivo;
 
+  /// No null = en retiro de carne hoy (no se puede vender para consumo).
+  final DateTime? retiroCarneHasta;
+  final double? condicionCorporal;
+
   String get titulo => nombre == null ? identificacion : '$identificacion · $nombre';
+}
+
+enum Apetito {
+  normal('NORMAL', 'Come normal'),
+  bajo('BAJO', 'Come poco'),
+  noCome('NO_COME', 'No come');
+
+  const Apetito(this.codigo, this.etiqueta);
+  final String codigo;
+  final String etiqueta;
+
+  static Apetito? desde(String? c) => c == null ? null : Apetito.values.firstWhere((a) => a.codigo == c);
+}
+
+class ProximaDosis {
+  ProximaDosis.desdeJson(Map<String, dynamic> j)
+      : producto = j['producto'] as String,
+        tipo = TipoEvento.desde(j['tipo'] as String),
+        fecha = DateTime.parse(j['fecha'] as String),
+        vencida = j['vencida'] as bool;
+
+  final String producto;
+  final TipoEvento tipo;
+  final DateTime fecha;
+  final bool vencida;
+}
+
+class Salud {
+  Salud.desdeJson(Map<String, dynamic> j)
+      : retiroCarneHasta = _fecha(j['retiroCarneHasta']),
+        retiroLecheHasta = _fecha(j['retiroLecheHasta']),
+        condicionCorporal = (j['condicionCorporal'] as num?)?.toDouble(),
+        apetito = Apetito.desde(j['apetito'] as String?),
+        fechaUltimaRevision = _fecha(j['fechaUltimaRevision']),
+        proximasDosis = [
+          for (final p in j['proximasDosis'] as List<dynamic>) ProximaDosis.desdeJson(p as Map<String, dynamic>)
+        ];
+
+  final DateTime? retiroCarneHasta;
+  final DateTime? retiroLecheHasta;
+  final double? condicionCorporal;
+  final Apetito? apetito;
+  final DateTime? fechaUltimaRevision;
+  final List<ProximaDosis> proximasDosis;
+}
+
+class ComoPadre {
+  ComoPadre.desdeJson(Map<String, dynamic> j)
+      : servicios = j['servicios'] as int,
+        crias = j['crias'] as int,
+        ultimasCrias = [
+          for (final c in j['ultimasCrias'] as List<dynamic>) AnimalRef.desdeJson(c as Map<String, dynamic>)
+        ];
+
+  final int servicios;
+  final int crias;
+  final List<AnimalRef> ultimasCrias;
 }
 
 class Evento {
@@ -207,11 +279,16 @@ class AnimalDetalle {
     required this.numeroPartos,
     required this.destetado,
     required this.eventos,
+    required this.salud,
     this.fechaNacimiento,
     this.madre,
+    this.padre,
     this.fechaUltimoParto,
     this.fechaBaja,
     this.gdpKgDia,
+    this.amamantando,
+    this.diasAmamantando,
+    this.comoPadre,
   });
 
   factory AnimalDetalle.desdeJson(Map<String, dynamic> j) => AnimalDetalle(
@@ -219,6 +296,13 @@ class AnimalDetalle {
         fechaNacimiento: _fecha(j['fechaNacimiento']),
         origen: Origen.desde(j['origen'] as String),
         madre: j['madre'] == null ? null : AnimalRef.desdeJson(j['madre'] as Map<String, dynamic>),
+        padre: j['padre'] == null ? null : AnimalRef.desdeJson(j['padre'] as Map<String, dynamic>),
+        salud: Salud.desdeJson(j['salud'] as Map<String, dynamic>),
+        amamantando: j['amamantando'] == null
+            ? null
+            : AnimalRef.desdeJson((j['amamantando'] as Map<String, dynamic>)['cria'] as Map<String, dynamic>),
+        diasAmamantando: (j['amamantando'] as Map<String, dynamic>?)?['dias'] as int?,
+        comoPadre: j['comoPadre'] == null ? null : ComoPadre.desdeJson(j['comoPadre'] as Map<String, dynamic>),
         crias: [for (final c in j['crias'] as List<dynamic>) AnimalRef.desdeJson(c as Map<String, dynamic>)],
         numeroPartos: j['numeroPartos'] as int,
         fechaUltimoParto: _fecha(j['fechaUltimoParto']),
@@ -232,6 +316,15 @@ class AnimalDetalle {
   final DateTime? fechaNacimiento;
   final Origen origen;
   final AnimalRef? madre;
+  final AnimalRef? padre;
+  final Salud salud;
+
+  /// Cría al pie (hembra amamantando) y sus días de nacida.
+  final AnimalRef? amamantando;
+  final int? diasAmamantando;
+
+  /// Solo machos: servicios y crías como padre.
+  final ComoPadre? comoPadre;
   final List<AnimalRef> crias;
   final int numeroPartos;
   final DateTime? fechaUltimoParto;

@@ -8,6 +8,7 @@ import '../../ui/graficas.dart';
 import '../../ui/tema.dart';
 import '../../ui/vidrio.dart';
 import '../establecimientos/establecimiento.dart';
+import '../sanidad/aplicacion_sheet.dart';
 import 'modelos.dart';
 import 'nuevo_evento_sheet.dart';
 
@@ -49,13 +50,22 @@ class _AnimalPageState extends State<AnimalPage> {
     }
   }
 
-  Future<void> _registrarEvento() async {
+  Future<void> _registrarEvento([TipoEvento? tipoInicial]) async {
     final d = _detalle!;
-    final nuevo = await mostrarNuevoEvento(context, api: _api, detalle: d, establecimientoId: widget.establecimiento.id);
+    final nuevo = await mostrarNuevoEvento(context,
+        api: _api, detalle: d, establecimientoId: widget.establecimiento.id, tipoInicial: tipoInicial);
     if (nuevo != null && mounted) {
       setState(() => _detalle = nuevo);
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Evento registrado')));
     }
+  }
+
+  Future<void> _aplicarMedicamento() async {
+    final r = await mostrarAplicacion(context,
+        api: _api, establecimientoId: widget.establecimiento.id, animal: _detalle!.animal);
+    if (r == null || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(mensajeAplicacion(r))));
+    _cargar();
   }
 
   Future<void> _anular(Evento e) async {
@@ -143,6 +153,12 @@ class _AnimalPageState extends State<AnimalPage> {
                               const SizedBox(height: AgroEspacio.m),
                               _Indicadores(detalle: d),
                               const SizedBox(height: AgroEspacio.m),
+                              _PanelSalud(
+                                detalle: d,
+                                alAplicar: puedeEscribir && activo ? _aplicarMedicamento : null,
+                                alRevisar: puedeEscribir && activo ? () => _registrarEvento(TipoEvento.revision) : null,
+                              ),
+                              const SizedBox(height: AgroEspacio.m),
                               _CurvaPeso(eventos: d.eventos),
                               const SizedBox(height: AgroEspacio.l),
                               Text('Historial', style: Theme.of(context).textTheme.titleMedium),
@@ -224,8 +240,30 @@ class _Ficha extends StatelessWidget {
               _Dato('Origen', detalle.origen.etiqueta),
               if (detalle.madre != null)
                 _Dato('Madre', detalle.madre!.titulo, alTocar: () => alAbrir(detalle.madre!.id)),
+              if (detalle.padre != null)
+                _Dato('Padre', detalle.padre!.titulo, alTocar: () => alAbrir(detalle.padre!.id)),
+              if (detalle.amamantando != null)
+                _Dato('Amamantando', '${detalle.amamantando!.titulo} · ${detalle.diasAmamantando} días',
+                    alTocar: () => alAbrir(detalle.amamantando!.id)),
             ],
           ),
+          if (detalle.comoPadre != null) ...[
+            const SizedBox(height: AgroEspacio.m),
+            Text('Como reproductor', style: t.labelMedium?.copyWith(color: esquema.onSurfaceVariant)),
+            const SizedBox(height: AgroEspacio.xs),
+            Text(
+              '${detalle.comoPadre!.servicios} ${detalle.comoPadre!.servicios == 1 ? 'servicio' : 'servicios'} · '
+              '${detalle.comoPadre!.crias} ${detalle.comoPadre!.crias == 1 ? 'cría' : 'crías'} como padre',
+              style: t.bodyLarge,
+            ),
+            if (detalle.comoPadre!.ultimasCrias.isNotEmpty) ...[
+              const SizedBox(height: AgroEspacio.xs),
+              Wrap(spacing: AgroEspacio.s, runSpacing: AgroEspacio.s, children: [
+                for (final c in detalle.comoPadre!.ultimasCrias)
+                  ActionChip(label: Text(c.titulo), onPressed: () => alAbrir(c.id), avatar: const Icon(Icons.pets, size: 16)),
+              ]),
+            ],
+          ],
           if (detalle.crias.isNotEmpty) ...[
             const SizedBox(height: AgroEspacio.m),
             Text('Crías', style: t.labelMedium?.copyWith(color: esquema.onSurfaceVariant)),
@@ -413,6 +451,99 @@ class _FilaEvento extends StatelessWidget {
   }
 }
 
+/// Salud del animal: retiro, condición corporal, apetito, última revisión y próximas dosis.
+class _PanelSalud extends StatelessWidget {
+  const _PanelSalud({required this.detalle, this.alAplicar, this.alRevisar});
+
+  final AnimalDetalle detalle;
+  final VoidCallback? alAplicar;
+  final VoidCallback? alRevisar;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = detalle.salud;
+    final t = Theme.of(context).textTheme;
+    final esquema = Theme.of(context).colorScheme;
+    final enRetiro = s.retiroCarneHasta != null || s.retiroLecheHasta != null;
+
+    return PanelVidrio(
+      padding: const EdgeInsets.all(AgroEspacio.m),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Expanded(child: Text('Salud', style: t.titleMedium)),
+            if (alRevisar != null)
+              TextButton.icon(
+                onPressed: alRevisar,
+                icon: const Icon(Icons.health_and_safety_outlined, size: 18),
+                label: const Text('Revisión'),
+              ),
+            if (alAplicar != null)
+              FilledButton.tonalIcon(
+                onPressed: alAplicar,
+                // El tema da ancho completo a los FilledButton; dentro de una fila va compacto.
+                style: FilledButton.styleFrom(minimumSize: const Size(48, 44)),
+                icon: const Icon(Icons.vaccines_outlined, size: 18),
+                label: const Text('Aplicar medicamento'),
+              ),
+          ]),
+          const SizedBox(height: AgroEspacio.s),
+          if (enRetiro)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: AgroEspacio.s),
+              padding: const EdgeInsets.all(AgroEspacio.s + 4),
+              decoration: BoxDecoration(
+                color: esquema.error.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(AgroEspacio.radioCampo),
+                border: Border.all(color: esquema.error.withValues(alpha: 0.3)),
+              ),
+              child: Row(children: [
+                Icon(Icons.timer_outlined, color: esquema.error, size: 20),
+                const SizedBox(width: AgroEspacio.s),
+                Expanded(
+                  child: Text(
+                    [
+                      if (s.retiroCarneHasta != null) 'No vender para consumo hasta el ${formatearFecha(s.retiroCarneHasta!)}',
+                      if (s.retiroLecheHasta != null) 'leche fuera hasta el ${formatearFecha(s.retiroLecheHasta!)}',
+                    ].join(' · '),
+                    style: t.bodyMedium?.copyWith(color: esquema.error),
+                  ),
+                ),
+              ]),
+            ),
+          Wrap(
+            spacing: AgroEspacio.xl,
+            runSpacing: AgroEspacio.m,
+            children: [
+              _Dato('Condición corporal',
+                  s.condicionCorporal == null
+                      ? 'Sin revisar'
+                      : '${formatearNumero(s.condicionCorporal!, decimales: 2)} de 5'),
+              _Dato('Apetito', s.apetito?.etiqueta ?? '—'),
+              _Dato('Última revisión', s.fechaUltimaRevision == null ? 'Nunca' : formatearFecha(s.fechaUltimaRevision!)),
+            ],
+          ),
+          if (s.proximasDosis.isNotEmpty) ...[
+            const SizedBox(height: AgroEspacio.m),
+            Text('Próximas dosis', style: t.labelMedium?.copyWith(color: esquema.onSurfaceVariant)),
+            const SizedBox(height: AgroEspacio.xs),
+            Wrap(spacing: AgroEspacio.s, runSpacing: AgroEspacio.s, children: [
+              for (final p in s.proximasDosis)
+                Etiqueta(
+                  '${p.producto} · ${p.vencida ? 'vencida ' : ''}${formatearFecha(p.fecha)}',
+                  icono: p.tipo.icono,
+                  color: p.vencida ? esquema.error : null,
+                ),
+            ]),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 /// Un pesaje válido con su cambio respecto al anterior.
 class _Pesaje {
   _Pesaje(this.fecha, this.peso, this.anterior);
@@ -584,6 +715,16 @@ String describirEvento(Evento e) {
     if (d['causa'] != null) '${d['causa']}',
     if (d['motivo'] != null) '${d['motivo']}',
     if (d['criaId'] != null) 'Con cría registrada',
+    // Sanidad
+    if (d['producto'] != null) '${d['producto']}',
+    if (d['dosis'] != null) '${formatearNumero(d['dosis'] as num, decimales: 2)} ${d['unidad'] ?? ''}'.trim(),
+    if (d['retiroCarneHasta'] != null) 'retiro carne hasta ${formatearFecha(DateTime.parse(d['retiroCarneHasta'] as String))}',
+    if (d['proximaDosis'] != null) 'próxima ${formatearFecha(DateTime.parse(d['proximaDosis'] as String))}',
+    if (d['diagnostico'] != null) '${d['diagnostico']}',
+    if (d['condicionCorporal'] != null) 'CC ${formatearNumero(d['condicionCorporal'] as num, decimales: 2)}',
+    if (d['apetito'] != null) Apetito.desde(d['apetito'] as String)!.etiqueta,
+    if (d['temperatura'] != null) '${formatearNumero(d['temperatura'] as num)} °C',
+    if (d['veterinario'] != null) '${d['veterinario']}',
     if (e.observacion != null && e.observacion!.isNotEmpty) e.observacion!,
   ];
   return partes.join(' · ');

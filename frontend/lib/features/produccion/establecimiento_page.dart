@@ -6,6 +6,7 @@ import '../../ui/componentes.dart';
 import '../../ui/tema.dart';
 import '../../ui/vidrio.dart';
 import '../establecimientos/establecimiento.dart';
+import '../sanidad/sanidad_page.dart';
 import 'animal_page.dart';
 import 'indicadores_peso_page.dart';
 import 'modelos.dart';
@@ -67,6 +68,13 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
     if (mounted) _recargar(); // los eventos registrados cambian peso, categoría, etc.
   }
 
+  Future<void> _abrirSanidad() async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => SanidadPage(sesion: widget.sesion, establecimiento: widget.establecimiento),
+    ));
+    if (mounted) _recargar(); // una aplicación masiva cambia los retiros de la lista
+  }
+
   void _abrirIndices() {
     Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => IndicadoresPesoPage(sesion: widget.sesion, establecimiento: widget.establecimiento),
@@ -89,6 +97,11 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
       titulo: widget.establecimiento.nombre,
       subtitulo: widget.establecimiento.ubicacionTexto,
       acciones: [
+        IconButton(
+          tooltip: 'Sanidad: dosis pendientes, retiros y botiquín',
+          icon: const Icon(Icons.health_and_safety_outlined),
+          onPressed: _abrirSanidad,
+        ),
         IconButton(
           tooltip: 'Índices de peso',
           icon: const Icon(Icons.insights_rounded),
@@ -338,6 +351,8 @@ class _FilaAnimal extends StatelessWidget {
                     Text('${formatearNumero(a.pesoActualKg!)} kg', style: t.titleSmall),
                   if (a.estadoReproductivo == EstadoReproductivo.prenada)
                     Text('Preñada', style: t.labelSmall?.copyWith(color: esquema.primary)),
+                  if (a.retiroCarneHasta != null)
+                    Text('En retiro', style: t.labelSmall?.copyWith(color: esquema.error)),
                 ],
               ),
           ],
