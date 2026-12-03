@@ -4,6 +4,7 @@ import '../../core/api.dart';
 import '../../core/sesion.dart';
 import '../../core/uuid.dart';
 import '../../ui/componentes.dart';
+import '../../ui/graficas.dart';
 import '../../ui/tema.dart';
 import '../../ui/vidrio.dart';
 import '../establecimientos/establecimiento.dart';
@@ -141,6 +142,8 @@ class _AnimalPageState extends State<AnimalPage> {
                               _Ficha(detalle: d, alAbrir: _abrirOtro),
                               const SizedBox(height: AgroEspacio.m),
                               _Indicadores(detalle: d),
+                              const SizedBox(height: AgroEspacio.m),
+                              _CurvaPeso(eventos: d.eventos),
                               const SizedBox(height: AgroEspacio.l),
                               Text('Historial', style: Theme.of(context).textTheme.titleMedium),
                               const SizedBox(height: AgroEspacio.s),
@@ -405,6 +408,157 @@ class _FilaEvento extends StatelessWidget {
               const SizedBox(width: AgroEspacio.m),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Un pesaje válido con su cambio respecto al anterior.
+class _Pesaje {
+  _Pesaje(this.fecha, this.peso, this.anterior);
+
+  final DateTime fecha;
+  final double peso;
+  final _Pesaje? anterior;
+
+  int? get dias => anterior == null ? null : (fecha.difference(anterior!.fecha).inHours / 24).round();
+  double? get cambio => anterior == null ? null : peso - anterior!.peso;
+  double? get gdp => (dias == null || dias! < 1) ? null : cambio! / dias!;
+}
+
+/// Curva de peso del animal (todos los pesajes no anulados) + tabla equivalente.
+class _CurvaPeso extends StatefulWidget {
+  const _CurvaPeso({required this.eventos});
+
+  final List<Evento> eventos;
+
+  @override
+  State<_CurvaPeso> createState() => _CurvaPesoState();
+}
+
+class _CurvaPesoState extends State<_CurvaPeso> {
+  bool _tabla = false;
+
+  List<_Pesaje> get _pesajes {
+    final validos = widget.eventos.where((e) => e.pesoKg != null && !e.anulado).toList()
+      ..sort((a, b) => a.fecha.compareTo(b.fecha));
+    final lista = <_Pesaje>[];
+    for (final e in validos) {
+      lista.add(_Pesaje(e.fecha, e.pesoKg!, lista.isEmpty ? null : lista.last));
+    }
+    return lista;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final esquema = Theme.of(context).colorScheme;
+    final pesajes = _pesajes;
+    if (pesajes.length < 2) {
+      return FilaTranslucida(
+        child: Padding(
+          padding: const EdgeInsets.all(AgroEspacio.m),
+          child: Row(children: [
+            Icon(Icons.show_chart_rounded, color: esquema.onSurfaceVariant),
+            const SizedBox(width: AgroEspacio.m),
+            Expanded(
+              child: Text(
+                pesajes.isEmpty
+                    ? 'Sin pesajes todavía. Registra una pesada para empezar la curva de peso.'
+                    : 'Con un pesaje más se dibuja la curva de peso y se calcula la ganancia diaria.',
+                style: t.bodyMedium?.copyWith(color: esquema.onSurfaceVariant),
+              ),
+            ),
+          ]),
+        ),
+      );
+    }
+
+    final inicio = pesajes.first.fecha;
+    double x(DateTime d) => d.difference(inicio).inHours / 24;
+    final total = x(pesajes.last.fecha);
+    final marcas = [for (var k = 0; k <= 4; k++) total * k / 4];
+    String fechaDeX(double dias) => formatearFecha(inicio.add(Duration(hours: (dias * 24).round())));
+
+    List<String> tooltip(int i) {
+      final p = pesajes[i];
+      return [
+        formatearFecha(p.fecha),
+        'Peso ${formatearNumero(p.peso)} kg',
+        if (p.cambio != null)
+          '${p.cambio! >= 0 ? '+' : ''}${formatearNumero(p.cambio!)} kg en ${p.dias} días',
+        if (p.gdp != null) 'GDP ${p.gdp! >= 0 ? '+' : ''}${formatearNumero(p.gdp!, decimales: 3)} kg/día',
+      ];
+    }
+
+    return PanelVidrio(
+      padding: const EdgeInsets.fromLTRB(AgroEspacio.m, AgroEspacio.m, AgroEspacio.m, AgroEspacio.s),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Curva de peso', style: t.titleMedium),
+                    Text('${pesajes.length} pesajes · kg',
+                        style: t.bodySmall?.copyWith(color: esquema.onSurfaceVariant)),
+                  ],
+                ),
+              ),
+              TextButton.icon(
+                onPressed: () => setState(() => _tabla = !_tabla),
+                icon: Icon(_tabla ? Icons.show_chart_rounded : Icons.table_rows_outlined, size: 18),
+                label: Text(_tabla ? 'Gráfica' : 'Tabla'),
+              ),
+            ],
+          ),
+          const SizedBox(height: AgroEspacio.s),
+          if (_tabla)
+            _tablaPesajes(pesajes)
+          else
+            GraficaLinea(
+              puntos: [for (final p in pesajes) PuntoGrafica(x(p.fecha), p.peso)],
+              xMin: 0,
+              xMax: total,
+              etiquetaX: fechaDeX,
+              marcasX: marcas,
+              formatearValor: (v) => formatearNumero(v, decimales: 0),
+              tooltip: tooltip,
+              descripcion: 'Curva de peso con ${pesajes.length} pesajes, de '
+                  '${formatearNumero(pesajes.first.peso)} a ${formatearNumero(pesajes.last.peso)} kilos. '
+                  'Usa las flechas izquierda y derecha para recorrer los pesajes, o la vista de tabla.',
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _tablaPesajes(List<_Pesaje> pesajes) {
+    final numeros = Theme.of(context).textTheme.bodyMedium?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
+    String signo(double v, int d) => '${v >= 0 ? '+' : ''}${formatearNumero(v, decimales: d)}';
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: DataTable(
+        columns: const [
+          DataColumn(label: Text('Fecha')),
+          DataColumn(label: Text('Peso (kg)'), numeric: true),
+          DataColumn(label: Text('Cambio (kg)'), numeric: true),
+          DataColumn(label: Text('Días'), numeric: true),
+          DataColumn(label: Text('GDP (kg/día)'), numeric: true),
+        ],
+        rows: [
+          for (final p in pesajes.reversed)
+            DataRow(cells: [
+              DataCell(Text(formatearFecha(p.fecha))),
+              DataCell(Text(formatearNumero(p.peso), style: numeros)),
+              DataCell(Text(p.cambio == null ? '—' : signo(p.cambio!, 1), style: numeros)),
+              DataCell(Text(p.dias == null ? '—' : '${p.dias}', style: numeros)),
+              DataCell(Text(p.gdp == null ? '—' : signo(p.gdp!, 3), style: numeros)),
+            ]),
+        ],
       ),
     );
   }

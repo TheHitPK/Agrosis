@@ -7,6 +7,7 @@ import '../../ui/tema.dart';
 import '../../ui/vidrio.dart';
 import '../establecimientos/establecimiento.dart';
 import 'animal_page.dart';
+import 'indicadores_peso_page.dart';
 import 'modelos.dart';
 import 'nuevo_animal_sheet.dart';
 
@@ -66,6 +67,12 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
     if (mounted) _recargar(); // los eventos registrados cambian peso, categoría, etc.
   }
 
+  void _abrirIndices() {
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => IndicadoresPesoPage(sesion: widget.sesion, establecimiento: widget.establecimiento),
+    ));
+  }
+
   List<Animal> _filtrar(List<Animal> todos) {
     final q = _texto.trim().toLowerCase();
     return todos.where((a) {
@@ -82,6 +89,11 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
       titulo: widget.establecimiento.nombre,
       subtitulo: widget.establecimiento.ubicacionTexto,
       acciones: [
+        IconButton(
+          tooltip: 'Índices de peso',
+          icon: const Icon(Icons.insights_rounded),
+          onPressed: _abrirIndices,
+        ),
         IconButton(
           tooltip: _incluirBajas ? 'Ocultar vendidos y muertos' : 'Mostrar vendidos y muertos',
           isSelected: _incluirBajas,
@@ -144,6 +156,7 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
                       animales: todos,
                       categoria: _categoria,
                       alElegirCategoria: (c) => setState(() => _categoria = c),
+                      alVerIndices: _abrirIndices,
                     ),
                   ),
                 ),
@@ -195,11 +208,17 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
 
 /// Totales del hato. Las categorías funcionan como filtro.
 class _Resumen extends StatelessWidget {
-  const _Resumen({required this.animales, required this.categoria, required this.alElegirCategoria});
+  const _Resumen({
+    required this.animales,
+    required this.categoria,
+    required this.alElegirCategoria,
+    required this.alVerIndices,
+  });
 
   final List<Animal> animales;
   final String? categoria;
   final ValueChanged<String?> alElegirCategoria;
+  final VoidCallback alVerIndices;
 
   static const _orden = ['Vaca', 'Novilla', 'Mauta', 'Becerra', 'Toro', 'Novillo', 'Maute', 'Becerro'];
 
@@ -251,6 +270,16 @@ class _Resumen extends StatelessWidget {
               ],
             ),
           ],
+          const SizedBox(height: AgroEspacio.s),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: AgroEspacio.s)),
+              onPressed: alVerIndices,
+              icon: const Icon(Icons.insights_rounded, size: 18),
+              label: const Text('Ver índices de peso por semana, mes y año'),
+            ),
+          ),
         ],
       ),
     );
