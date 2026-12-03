@@ -156,7 +156,7 @@ Tokens y tema: `frontend/lib/ui/tema.dart`. Antes de crear un color o un radio n
 Requisitos: JDK 21, Maven, Flutter, Docker Desktop.
 
 ```bash
-docker compose up -d                      # PostgreSQL 17 + PostGIS + TimescaleDB en :5432
+docker compose up -d                      # PostgreSQL 17 + PostGIS + TimescaleDB en :5434 (5432 lo toma WSL)
 cd backend && mvn spring-boot:run         # API en :8080 (aplica migraciones al arrancar)
 cd backend && mvn test                    # tests de integración con Testcontainers (requiere Docker)
 cd frontend && flutter run -d chrome      # o -d windows / un emulador Android

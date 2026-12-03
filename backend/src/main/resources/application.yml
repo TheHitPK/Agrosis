@@ -4,7 +4,7 @@ spring:
 
   # La app se conecta con un rol SIN BYPASSRLS: la RLS de PostgreSQL aplica siempre.
   datasource:
-    url: ${AGRO_DB_URL:jdbc:postgresql://localhost:5432/agro}
+    url: ${AGRO_DB_URL:jdbc:postgresql://localhost:5434/agro}
     username: ${AGRO_DB_APP_USER:agro_app}
     password: ${AGRO_DB_APP_PASSWORD:agro_app_dev}
 
