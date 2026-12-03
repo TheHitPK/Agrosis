@@ -70,6 +70,8 @@ public final class SanidadDtos {
             int aplicados,
             /** Ya estaban registrados (reintento con el mismo loteId). */
             int repetidos,
+            /** En rodeo/finca: animales que aún no habían nacido en la fecha de aplicación. */
+            int omitidos,
             List<AnimalRef> animales,
             LocalDate retiroCarneHasta,
             LocalDate retiroLecheHasta,

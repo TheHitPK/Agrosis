@@ -9,9 +9,12 @@ import 'modelos.dart';
 
 /// Resultado de una aplicación (para el mensaje de confirmación).
 class ResultadoAplicacion {
-  const ResultadoAplicacion(this.aplicados, this.repetidos, this.retiroCarneHasta);
+  const ResultadoAplicacion(this.aplicados, this.repetidos, this.omitidos, this.retiroCarneHasta);
   final int aplicados;
   final int repetidos;
+
+  /// Animales del rodeo que aún no habían nacido en la fecha de aplicación.
+  final int omitidos;
   final DateTime? retiroCarneHasta;
 }
 
@@ -20,6 +23,7 @@ String mensajeAplicacion(ResultadoAplicacion r) {
   final partes = <String>[
     r.aplicados == 1 ? 'Aplicado a 1 animal' : 'Aplicado a ${r.aplicados} animales',
     if (r.repetidos > 0) '${r.repetidos} ya estaban registrados',
+    if (r.omitidos > 0) '${r.omitidos} omitidos (nacieron después de esa fecha)',
     if (r.retiroCarneHasta != null) 'retiro de carne hasta ${formatearFecha(r.retiroCarneHasta!)}',
   ];
   return partes.join(' · ');
@@ -161,6 +165,7 @@ class _FormularioAplicacionState extends State<_FormularioAplicacion> {
       Navigator.of(context).pop(ResultadoAplicacion(
         r['aplicados'] as int,
         r['repetidos'] as int,
+        r['omitidos'] as int,
         r['retiroCarneHasta'] == null ? null : DateTime.parse(r['retiroCarneHasta'] as String),
       ));
     } on ApiException catch (e) {

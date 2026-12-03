@@ -118,7 +118,18 @@ public class SanidadService {
             throw invalido("La próxima dosis debe ser posterior a la aplicación");
         }
 
-        List<Animal> destino = seleccionar(u, establecimientoId, r);
+        List<Animal> seleccion = seleccionar(u, establecimientoId, r);
+        // En un rodeo o la finca completa con fecha pasada, los nacidos después no se cuentan
+        // (con una lista explícita, en cambio, AnimalService rechaza la fecha: ahí es un error).
+        boolean porGrupo = r.animalIds() == null || r.animalIds().isEmpty();
+        List<Animal> destino = porGrupo
+                ? seleccion.stream()
+                        .filter(a -> a.getFechaNacimiento() == null || !a.getFechaNacimiento().isAfter(dia))
+                        .toList()
+                : seleccion;
+        if (destino.isEmpty()) {
+            throw invalido("Ningún animal de la selección había nacido en la fecha de aplicación");
+        }
 
         LocalDate retiroCarne = producto != null && producto.getRetiroCarneDias() > 0
                 ? dia.plusDays(producto.getRetiroCarneDias()) : null;
@@ -157,7 +168,7 @@ public class SanidadService {
             }
         }
         BigDecimal costoTotal = costo == null ? null : costo.multiply(BigDecimal.valueOf(aplicados));
-        return new AplicacionResultado(aplicados, destino.size() - aplicados,
+        return new AplicacionResultado(aplicados, destino.size() - aplicados, seleccion.size() - destino.size(),
                 destino.stream().map(AnimalRef::de).toList(), retiroCarne, retiroLeche, costoTotal);
     }
 

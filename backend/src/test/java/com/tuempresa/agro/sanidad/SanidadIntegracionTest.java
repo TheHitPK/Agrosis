@@ -138,6 +138,20 @@ class SanidadIntegracionTest extends IntegracionBase {
     }
 
     @Test
+    void enAplicacionPorRodeoConFechaPasadaSeOmitenLosNacidosDespues() {
+        vaca("V-50");
+        // Becerro nacido hace 10 días, en el mismo rodeo.
+        post(token, ruta("/animales"), Map.of("identificacion", "B-50", "sexo", "M", "origen", "NACIMIENTO",
+                "rodeoId", rodeo, "fechaNacimiento", LocalDate.now(CARACAS).minusDays(10).toString()));
+
+        Map<String, Object> r = post(token, ruta("/sanidad/aplicaciones"), Map.of("tipo", "DESPARASITACION",
+                "productoNombre", "Ivermectina", "rodeoId", rodeo,
+                "fecha", Instant.now().minus(30, ChronoUnit.DAYS).toString()));
+        assertThat(r.get("aplicados")).isEqualTo(1);
+        assertThat(r.get("omitidos")).isEqualTo(1);
+    }
+
+    @Test
     void otroClienteNoPuedeAplicarEnFincaAjena() {
         String id = vaca("V-40");
         String ajeno = tokenNuevoCliente("Vecino");
