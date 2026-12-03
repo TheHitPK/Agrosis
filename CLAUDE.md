@@ -126,10 +126,12 @@ Tokens y tema: `frontend/lib/ui/tema.dart`. Antes de crear un color o un radio n
 | POST | `/api/establecimientos/{id}/animales` | acceso + escritura (no CONSULTA) |
 | GET | `/api/animales/{id}` | ficha completa + historial |
 | POST | `/api/animales/{id}/eventos` | acceso + escritura; devuelve la ficha recalculada |
-| GET | `/api/establecimientos/{id}/indicadores/peso?periodo=SEMANA\|MES\|ANIO[&rodeoId=]` | índices de pesaje por periodo |
+| GET | `/api/establecimientos/{id}/indicadores/peso?periodo=SEMANA\|MES\|ANIO[&rodeoId=][&categoria=VACA…]` | índices de pesaje por periodo |
 
 ### Índices de pesaje
 - `IndicadoresPesoService`: `time_bucket` de TimescaleDB (zona America/Caracas) sobre `evento_animal`. La GDP de cada pesaje se mide contra el pesaje **anterior del mismo animal** (`lag` por animal, aunque caiga fuera del rango). Excluye anulados. Serie continua: 12 semanas, 12 meses o 5 años; los periodos vacíos van con nulls.
+- El **peso al nacer** no cuenta en pesajes, animales ni peso promedio (bajaba el promedio del hato), pero sí es el punto de partida de la GDP del becerro.
+- El filtro `categoria` usa la categoría **actual** de cada animal (se calcula en Java con `CategoriaBovina`, no en SQL, para no duplicar las reglas). En la vista anual una vaca de hoy aparece también en los años en que era novilla; la pantalla lo aclara.
 - Flutter: `ui/graficas.dart` (columnas y línea con `CustomPainter`, sin librerías). Reglas: una serie por gráfica (nunca doble eje), columnas ≤ 24 px con 4 px de redondeo, línea 2 px, etiqueta solo en el último valor, tooltip con hover/toque/teclado, y **siempre una vista de tabla** equivalente. Colores en `ColoresGrafica`, validados con el validador de paleta de la skill dataviz (claro `#5FA36A`/`#23743A`, oscuro `#2F6F3E`/`#5DB06B`); no cambiarlos sin volver a validar.
 - Las tarjetas de indicadores usan el último periodo que tiene **ese** dato (a principio de mes el periodo en curso puede no tener GDP todavía).
 
