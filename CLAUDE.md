@@ -91,7 +91,16 @@ Las fases 1–3 están hechas. La fase 5 se parte en dos: el registro interno de
 - **Costo y ganancia por animal**: precio de compra + gastos prorrateados (5a) + tratamientos, contra el valor estimado (peso × USD/kg de referencia).
 - **Peso estimado con la cámara del teléfono**: es visión por computadora (servicio de IA, fase 6). Paso intermedio barato: estimación por perímetro torácico (cinta bovinométrica).
 
-**Orden confirmado (dic 2026)** para los pedidos de arriba: 1) sanidad + ficha completa ✅, 2) foto y QR, 3) costo y ganancia por animal, 4) peso con cinta (ya) y con cámara (con el servicio de IA).
+**Orden confirmado (dic 2026)** para los pedidos de arriba: 1) sanidad + ficha completa ✅, 2) foto y QR ✅, 3) costo y ganancia por animal, 4) peso con cinta (ya) y con cámara (con el servicio de IA).
+
+### Foto y QR del arete — hecho
+- **Migración V5**: tabla `archivo` (metadatos, RLS, sin `UPDATE`: otra foto = otro archivo) y `animal.foto_id` (no es proyección; lo cambia `IdentificacionAnimalService`).
+- **Almacén**: puerto `archivos.AlmacenArchivos` con `AlmacenLocal` (carpeta `agro.archivos.directorio`, por defecto `backend/datos/archivos`, fuera de git). Para la nube, otra implementación; la BD guarda solo la clave `<clienteId>/<archivoId>.jpg`. La factura escaneada de la 5a debe reusar esto (`Archivo.Proposito.FACTURA`).
+- **Fotos**: JPG/PNG ≤ 10 MB; el tipo se verifica por los bytes; miniatura JPEG de 320 px girada según el EXIF (`Imagenes`, solo JDK). `GET /api/archivos/{id}[?miniatura=true]` con caché `private, immutable`. La app las baja con el token (`ApiClient.bytes`) y las cachea en memoria; no usar `Image.network`.
+- **QR**: contenido = `<agro.qr.url-base>/#/a/<qrToken>` (`AnimalDetalle.qrUrl`). `GET /api/animales/qr/{token}` solo resuelve dentro del mismo cliente (un vecino que encuentra el arete recibe 404). En web, abrir esa URL lleva a la ficha tras iniciar sesión (`qrPendiente` en `main.dart` → `ShellPage`). No hay ficha pública todavía.
+- **Etiquetas**: `GET /api/establecimientos/{id}/etiquetas-qr[?rodeoId=]` y PDF carta de 15 etiquetas (`features/identificacion/etiquetas_pdf.dart`, paquetes `pdf`/`printing`, Roboto embebida en `assets/fuentes` porque las fuentes base del PDF no traen ñ).
+- Lector: `mobile_scanner` (`EscanerQrPage`, con campo manual para escritorio). Foto: `image_picker` (1600 px, calidad 82). Permisos de cámara declarados en Android e iOS.
+- En producción definir `AGRO_QR_URL_BASE` con el dominio real **antes** de imprimir etiquetas: los QR impresos no se pueden cambiar.
 
 ### Fase 4 (sanidad) — hecha
 - **Migración V4**: tipos `VACUNACION`, `DESPARASITACION`, `TRATAMIENTO`, `REVISION` en `evento_animal`; tabla `producto_sanitario` (botiquín por cliente: retiro carne/leche en días, costo por unidad) con RLS; columnas de proyección en `animal`: `retiro_carne_hasta`, `retiro_leche_hasta`, `condicion_corporal`, `apetito`, `fecha_ultima_revision`.
@@ -164,6 +173,10 @@ Tokens y tema: `frontend/lib/ui/tema.dart`. Antes de crear un color o un radio n
 | POST | `/api/establecimientos/{id}/animales` | acceso + escritura (no CONSULTA) |
 | GET | `/api/animales/{id}` | ficha completa + historial |
 | POST | `/api/animales/{id}/eventos` | acceso + escritura; devuelve la ficha recalculada |
+| POST | `/api/animales/{id}/foto` (multipart `foto`) | acceso + escritura; devuelve la ficha |
+| GET | `/api/animales/qr/{qrToken}` | ficha por el QR del arete (mismo cliente) |
+| GET | `/api/establecimientos/{id}/etiquetas-qr[?rodeoId=]` | datos de la hoja de etiquetas |
+| GET | `/api/archivos/{id}[?miniatura=true]` | foto (acceso a la finca del archivo) |
 | GET | `/api/establecimientos/{id}/indicadores/peso?periodo=SEMANA\|MES\|ANIO[&rodeoId=][&categoria=VACA…]` | índices de pesaje por periodo |
 
 ### Índices de pesaje
@@ -202,7 +215,7 @@ cd backend && mvn test                    # tests de integración con Testcontai
 cd frontend && flutter run -d chrome      # o -d windows / un emulador Android
 ```
 
-- Variables de entorno del backend (con valores por defecto para dev): `AGRO_DB_URL`, `AGRO_DB_APP_USER`, `AGRO_DB_APP_PASSWORD`, `AGRO_DB_OWNER_USER`, `AGRO_DB_OWNER_PASSWORD`, `AGRO_JWT_SECRET` (obligatorio fuera de dev, ≥ 32 bytes), `AGRO_CORS_ORIGENES`.
+- Variables de entorno del backend (con valores por defecto para dev): `AGRO_DB_URL`, `AGRO_DB_APP_USER`, `AGRO_DB_APP_PASSWORD`, `AGRO_DB_OWNER_USER`, `AGRO_DB_OWNER_PASSWORD`, `AGRO_JWT_SECRET` (obligatorio fuera de dev, ≥ 32 bytes), `AGRO_CORS_ORIGENES`, `AGRO_ARCHIVOS_DIR`, `AGRO_QR_URL_BASE`.
 - Frontend: URL de la API con `--dart-define=API_URL=...` (por defecto `localhost:8080`; en emulador Android `10.0.2.2:8080`).
 - En Windows, Flutter con plugins requiere **Modo de desarrollador** activado (`start ms-settings:developers`).
 - Stack real: Spring Boot 4.2 (Java 21, Hibernate 7, Jackson 3), Flutter 3.x / Dart 3.13.
