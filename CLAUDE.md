@@ -76,6 +76,15 @@ El resto de los módulos van con capas simples: Controller → Service → Repos
 5. `finanzas` (SENIAT) — es el módulo más sensible normativamente, dejarlo para cuando el resto del dominio esté estable.
 6. Seguridad patrimonial (QR, cámaras), IA, drones — fases posteriores, no v1.
 
+### Orden acordado a partir de la Fase 3 (dic 2026)
+
+Las fases 1–3 están hechas. La fase 5 se parte en dos: el registro interno de gastos y ventas no tiene riesgo normativo y se adelanta; la emisión SENIAT sigue al final.
+
+1. **5a — Gastos, compras, ventas y balance** (`finanzas`): proveedores, comprobantes de compra con líneas por categoría (medicamentos, veterinario, alimento, mano de obra…), USD/VES con tasa BCV, listado de ventas de animales y balance mensual. Sin emisión fiscal.
+2. **4 — Sanidad**: tratamientos y vacunas aplicados por animal (dosis, retiro), enlazados con la compra del medicamento; guías SIGMAV.
+3. **Pendientes de la fase 2** (gestión de usuarios, manejo por lote) y **resto de la fase 4** (potreros, agua, pastoreo, activos).
+4. **5b — Emisión SENIAT** (`EmisorFiscal`): cuando se elija el proveedor de imprenta digital o la máquina fiscal.
+
 ## Qué NO hacer
 
 - No construir microservicios "por si acaso" fuera de los 3 puertos ya identificados.
