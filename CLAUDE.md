@@ -91,7 +91,18 @@ Las fases 1–3 están hechas. La fase 5 se parte en dos: el registro interno de
 - **Costo y ganancia por animal**: precio de compra + gastos prorrateados (5a) + tratamientos, contra el valor estimado (peso × USD/kg de referencia).
 - **Peso estimado con la cámara del teléfono**: es visión por computadora (servicio de IA, fase 6). Paso intermedio barato: estimación por perímetro torácico (cinta bovinométrica).
 
-**Orden confirmado (dic 2026)** para los pedidos de arriba: 1) sanidad + ficha completa ✅, 2) foto y QR ✅, 3) costo y ganancia por animal, 4) peso con cinta (ya) y con cámara (con el servicio de IA).
+**Orden confirmado (dic 2026)** para los pedidos de arriba: 1) sanidad + ficha completa ✅, 2) foto y QR ✅, 3) costo y ganancia por animal ✅, 4) peso con cinta (ya) y con cámara (con el servicio de IA).
+
+### Costo y ganancia por animal — hecho
+- **Migración V6**: `animal.costo_inicial_usd` (precio de compra o valor de inventario; editable con `PUT /api/animales/{id}/costo-inicial`, no aplica a nacidos en la finca) y `precio_referencia` (USD/kg en pie por `CategoriaBovina` o `GENERAL`, con RLS).
+- **Cálculo** (`reportes.EconomiaAnimalService`, se calcula al leer, nada se guarda):
+  - Costo = costo inicial + sanidad aplicada (`datos.costoUsd` de las aplicaciones no anuladas) + parte de los gastos de la finca.
+  - Los gastos de cada mes se reparten por **días-animal** de ese mes (alta = primer NACIMIENTO/INGRESO, fin = baja u hoy).
+  - **No se reparten** las líneas `MEDICAMENTOS` (ya cuentan al aplicarse) ni `COMPRA_ANIMALES` (es el costo inicial), ni los gastos generales sin finca. Gastos de meses sin animales → `gastosSinRepartirUsd`.
+  - Valor = precio de la VENTA vigente; muerto = 0; activo = peso actual × precio de su categoría (o GENERAL). Lo que falta va en `avisos`, y esos animales se ordenan al final (su ganancia sale inflada).
+- Endpoints solo ADMIN/GERENTE: `GET /api/establecimientos/{id}/economia`, `GET /api/animales/{id}/economia`, `GET/PUT /api/precios-referencia`. Ojo: el `?` de jsonb choca con los parámetros de `JdbcClient`; usar `->> 'x' IS NOT NULL`.
+- Flutter: `features/economia/` (panel en la ficha, pantalla del hato con el ícono de billetes, precios del kilo).
+- Pendiente: imputar un gasto a un rodeo o animal (hoy todo se reparte en la finca); cambio de finca de un animal.
 
 ### Foto y QR del arete — hecho
 - **Migración V5**: tabla `archivo` (metadatos, RLS, sin `UPDATE`: otra foto = otro archivo) y `animal.foto_id` (no es proyección; lo cambia `IdentificacionAnimalService`).
