@@ -142,9 +142,19 @@ public class Animal {
     protected Animal() {
     }
 
+    /** Precio de compra o valor de inventario (no es proyección: es un dato de la entrada). */
+    @Column(name = "costo_inicial_usd", precision = 12, scale = 2)
+    private BigDecimal costoInicialUsd;
+
     public void cambiarFoto(UUID archivoId) {
         this.fotoId = archivoId;
     }
+
+    public void fijarCostoInicial(BigDecimal usd) {
+        this.costoInicialUsd = usd == null ? null : usd.setScale(2, java.math.RoundingMode.HALF_UP);
+    }
+
+    public BigDecimal getCostoInicialUsd() { return costoInicialUsd; }
 
     public Animal(UUID clienteId, UUID establecimientoId, Short especieId, Raza raza, String identificacion,
                   String nombre, Sexo sexo, LocalDate fechaNacimiento, UUID madreId, UUID padreId, Origen origen) {

@@ -63,7 +63,9 @@ public final class ProduccionDtos {
             @Positive @DecimalMax("2500") BigDecimal pesoKg,
             @Size(max = 2000) String observacion,
             /** Solo hembras compradas o de inventario inicial: partos antes de llegar a la finca. */
-            @PositiveOrZero @Max(25) Integer partosPrevios) {
+            @PositiveOrZero @Max(25) Integer partosPrevios,
+            /** Compra: precio pagado; inventario inicial: valor asignado. No aplica a nacidos en la finca. */
+            @PositiveOrZero @DecimalMax("1000000") BigDecimal costoInicialUsd) {
     }
 
     public record AnimalRef(UUID id, String identificacion, String nombre) {

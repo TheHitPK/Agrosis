@@ -164,6 +164,12 @@ public class AnimalService {
 
         Animal a = nuevoAnimal(u.clienteId(), establecimientoId, especieId, r.razaId(), r.identificacion(),
                 r.nombre(), r.sexo(), r.fechaNacimiento(), madre, null, r.origen());
+        if (r.costoInicialUsd() != null) {
+            if (r.origen() == Animal.Origen.NACIMIENTO) {
+                throw invalido("Un animal nacido en la finca no tiene precio de compra");
+            }
+            a.fijarCostoInicial(r.costoInicialUsd());
+        }
 
         Map<String, Object> datos = new HashMap<>();
         datos.put("origen", r.origen().name());
