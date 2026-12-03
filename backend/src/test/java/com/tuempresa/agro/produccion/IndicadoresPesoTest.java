@@ -75,6 +75,59 @@ class IndicadoresPesoTest extends IntegracionBase {
         assertThat(codigoGet(ajeno, "/api/establecimientos/" + finca + "/indicadores/peso")).isEqualTo(404);
     }
 
+    @Test
+    void elPesoAlNacerNoEntraEnElPromedioYSePuedeFiltrarPorCategoria() {
+        String token = tokenNuevoCliente("Hato Categorías");
+        String finca = (String) post(token, "/api/establecimientos", Map.of("nombre", "Hato Categorías")).get("id");
+        String ruta = "/api/establecimientos/" + finca;
+
+        LocalDate mesActual = LocalDate.now(CARACAS).withDayOfMonth(1);
+        LocalDate d1 = mesActual.minusMonths(2).withDayOfMonth(15);
+        LocalDate d2 = mesActual.minusMonths(1).withDayOfMonth(15);
+
+        // Novilla (hembra sin fecha de nacimiento ni partos) pesada en ambos meses.
+        Map<String, Object> novilla = post(token, ruta + "/animales", Map.of(
+                "identificacion", "N-1", "sexo", "H", "origen", "COMPRA", "fechaIngreso", instante(d1), "pesoKg", 430));
+        post(token, "/api/animales/" + idDe(novilla) + "/eventos",
+                Map.of("tipo", "PESADA", "fecha", instante(d2), "pesoKg", 445));
+
+        // Becerro nacido el día d1 con 30 kg y pesado en d2 con 60 kg.
+        Map<String, Object> becerro = post(token, ruta + "/animales", Map.of(
+                "identificacion", "B-1", "sexo", "M", "origen", "NACIMIENTO",
+                "fechaNacimiento", d1.toString(), "pesoKg", 30));
+        post(token, "/api/animales/" + idDe(becerro) + "/eventos",
+                Map.of("tipo", "PESADA", "fecha", instante(d2), "pesoKg", 60));
+
+        // Todos: en el mes del nacimiento, el peso al nacer no baja el promedio.
+        List<Map<String, Object>> todos = periodos(get(token, ruta + "/indicadores/peso?periodo=MES"));
+        Map<String, Object> mes1 = periodo(todos, d1.withDayOfMonth(1));
+        assertThat(num(mes1, "pesoPromedioKg")).isEqualTo(430.0);
+        assertThat(num(mes1, "pesajes")).isEqualTo(1.0);
+        // En d2 cuentan ambos; la GDP del becerro parte del peso al nacer.
+        Map<String, Object> mes2 = periodo(todos, d2.withDayOfMonth(1));
+        assertThat(num(mes2, "pesajes")).isEqualTo(2.0);
+
+        // Solo novillas.
+        Map<String, Object> soloNovillas = periodo(
+                periodos(get(token, ruta + "/indicadores/peso?periodo=MES&categoria=NOVILLA")), d2.withDayOfMonth(1));
+        assertThat(num(soloNovillas, "pesoPromedioKg")).isEqualTo(445.0);
+
+        // Solo becerros: GDP desde el nacimiento (medianoche de d1) hasta d2 a mediodía.
+        Map<String, Object> soloBecerros = periodo(
+                periodos(get(token, ruta + "/indicadores/peso?periodo=MES&categoria=BECERRO")), d2.withDayOfMonth(1));
+        double dias = ChronoUnit.HOURS.between(d1.atStartOfDay(), d2.atTime(LocalTime.NOON)) / 24.0;
+        assertThat(num(soloBecerros, "pesoPromedioKg")).isEqualTo(60.0);
+        assertThat(num(soloBecerros, "gdpPromedioKgDia")).isCloseTo(30.0 / dias, within(0.001));
+
+        // Una categoría sin animales devuelve la serie vacía, no un error.
+        assertThat(periodos(get(token, ruta + "/indicadores/peso?periodo=MES&categoria=TORO")))
+                .hasSize(12).allSatisfy(p -> assertThat(p.get("pesajes")).isEqualTo(0));
+    }
+
+    private static String idDe(Map<String, Object> detalle) {
+        return (String) ((Map<?, ?>) detalle.get("animal")).get("id");
+    }
+
     private int codigoGet(String token, String uri) {
         try {
             get(token, uri);

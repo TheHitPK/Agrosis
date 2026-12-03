@@ -1,5 +1,6 @@
 package com.tuempresa.agro;
 
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -34,7 +35,9 @@ public abstract class IntegracionBase {
             .withUsername("postgres")
             .withPassword("postgres")
             .withDatabaseName("agro")
-            .waitingFor(Wait.forLogMessage(".*database system is ready to accept connections.*", 2));
+            .waitingFor(Wait.forLogMessage(".*database system is ready to accept connections.*", 2)
+                    // Normalmente ~15 s; margen para cuando Docker está ocupado.
+                    .withStartupTimeout(Duration.ofMinutes(3)));
 
     static {
         DB.start(); // se detiene al terminar la JVM (Ryuk)

@@ -67,8 +67,9 @@ public class ProduccionController {
     public IndicadoresPesoService.IndicadoresPeso indicadoresPeso(
             @PathVariable UUID establecimientoId,
             @RequestParam(defaultValue = "MES") IndicadoresPesoService.Periodo periodo,
-            @RequestParam(required = false) UUID rodeoId) {
-        return indicadores.calcular(establecimientoId, periodo, rodeoId);
+            @RequestParam(required = false) UUID rodeoId,
+            @RequestParam(required = false) CategoriaBovina categoria) {
+        return indicadores.calcular(establecimientoId, periodo, rodeoId, categoria);
     }
 
     // ---- Animales ----

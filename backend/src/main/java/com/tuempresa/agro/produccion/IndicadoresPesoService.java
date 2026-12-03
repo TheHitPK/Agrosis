@@ -82,7 +82,7 @@ public class IndicadoresPesoService {
             BigDecimal variacionPesoPct) {
     }
 
-    public record IndicadoresPeso(Periodo periodo, UUID rodeoId, List<PeriodoPeso> periodos) {
+    public record IndicadoresPeso(Periodo periodo, UUID rodeoId, CategoriaBovina categoria, List<PeriodoPeso> periodos) {
     }
 
     /** Fila cruda del agregado SQL. */
@@ -92,27 +92,49 @@ public class IndicadoresPesoService {
 
     private final AccesoEstablecimiento acceso;
     private final JdbcClient jdbc;
+    private final AnimalRepository animales;
 
-    public IndicadoresPesoService(AccesoEstablecimiento acceso, JdbcClient jdbc) {
+    public IndicadoresPesoService(AccesoEstablecimiento acceso, JdbcClient jdbc, AnimalRepository animales) {
         this.acceso = acceso;
         this.jdbc = jdbc;
+        this.animales = animales;
     }
 
+    /**
+     * @param categoria si se indica, solo cuentan los animales que HOY tienen esa
+     *                  categoría (la categoría depende de la edad y se calcula al leer).
+     */
     @Transactional(readOnly = true)
-    public IndicadoresPeso calcular(UUID establecimientoId, Periodo periodo, UUID rodeoId) {
+    public IndicadoresPeso calcular(UUID establecimientoId, Periodo periodo, UUID rodeoId, CategoriaBovina categoria) {
         UsuarioActual u = acceso.verificarLectura(establecimientoId);
 
-        LocalDate actual = periodo.inicioDe(LocalDate.now(AnimalService.ZONA));
+        LocalDate hoy = LocalDate.now(AnimalService.ZONA);
+        LocalDate actual = periodo.inicioDe(hoy);
         LocalDate desde = periodo.anterior(actual, periodo.cantidad - 1);
         LocalDate hasta = periodo.siguiente(actual);
 
-        String filtroRodeo = rodeoId == null ? ""
-                : " AND e.animal_id IN (SELECT a.id FROM animal a WHERE a.cliente_id = :cliente AND a.rodeo_id = :rodeo)";
+        List<UUID> deLaCategoria = null;
+        if (categoria != null) {
+            deLaCategoria = animales.findByClienteIdAndEstablecimientoIdOrderByIdentificacion(u.clienteId(), establecimientoId)
+                    .stream()
+                    .filter(a -> a.getEspecieId() == Especie.BOVINO)
+                    .filter(a -> CategoriaBovina.de(a.getSexo(), a.getFechaNacimiento(), a.isDestetado(),
+                            a.getNumeroPartos(), hoy) == categoria)
+                    .map(Animal::getId)
+                    .toList();
+            if (deLaCategoria.isEmpty()) {
+                return new IndicadoresPeso(periodo, rodeoId, categoria, serie(periodo, desde, hasta, Map.of()));
+            }
+        }
+
+        String filtros = (rodeoId == null ? ""
+                : " AND e.animal_id IN (SELECT a.id FROM animal a WHERE a.cliente_id = :cliente AND a.rodeo_id = :rodeo)")
+                + (deLaCategoria == null ? "" : " AND e.animal_id IN (:animales)");
 
         // La RLS ya filtra por cliente; el filtro explícito es la segunda capa.
         String sql = """
                 WITH validos AS (
-                    SELECT e.animal_id, e.fecha, e.peso_kg
+                    SELECT e.animal_id, e.fecha, e.peso_kg, e.tipo
                     FROM evento_animal e
                     WHERE e.cliente_id = :cliente
                       AND e.establecimiento_id = :establecimiento
@@ -139,17 +161,20 @@ public class IndicadoresPesoService {
                            END AS gdp
                     FROM con_previo c
                 )
+                -- El peso al nacer sirve de punto de partida para la GDP del becerro,
+                -- pero no entra en los conteos ni en el peso promedio (lo distorsiona).
                 SELECT time_bucket(CAST(:intervalo AS interval), g.fecha, 'America/Caracas') AS inicio,
-                       count(*)                    AS pesajes,
-                       count(DISTINCT g.animal_id) AS animales,
-                       avg(g.peso_kg)              AS peso_promedio,
-                       avg(g.gdp)                  AS gdp_promedio,
-                       count(g.gdp)                AS con_gdp
+                       count(*) FILTER (WHERE g.tipo <> 'NACIMIENTO')                    AS pesajes,
+                       count(DISTINCT g.animal_id) FILTER (WHERE g.tipo <> 'NACIMIENTO') AS animales,
+                       avg(g.peso_kg) FILTER (WHERE g.tipo <> 'NACIMIENTO')              AS peso_promedio,
+                       avg(g.gdp)                                                        AS gdp_promedio,
+                       count(g.gdp)                                                      AS con_gdp
                 FROM con_gdp g
                 WHERE g.fecha >= :desde AND g.fecha < :hasta
                 GROUP BY 1
+                HAVING count(*) FILTER (WHERE g.tipo <> 'NACIMIENTO') > 0
                 ORDER BY 1
-                """.formatted(filtroRodeo);
+                """.formatted(filtros);
 
         var consulta = jdbc.sql(sql)
                 .param("cliente", u.clienteId())
@@ -160,12 +185,19 @@ public class IndicadoresPesoService {
         if (rodeoId != null) {
             consulta = consulta.param("rodeo", rodeoId);
         }
+        if (deLaCategoria != null) {
+            consulta = consulta.param("animales", deLaCategoria);
+        }
         Map<LocalDate, Fila> porInicio = new HashMap<>();
         for (Fila f : consulta.query(Fila.class).list()) {
             porInicio.put(f.inicio().atZoneSameInstant(AnimalService.ZONA).toLocalDate(), f);
         }
+        return new IndicadoresPeso(periodo, rodeoId, categoria, serie(periodo, desde, hasta, porInicio));
+    }
 
-        // Serie continua (los periodos sin pesajes también aparecen, vacíos).
+    /** Serie continua: los periodos sin pesajes también aparecen, vacíos. */
+    private static List<PeriodoPeso> serie(Periodo periodo, LocalDate desde, LocalDate hasta,
+                                           Map<LocalDate, Fila> porInicio) {
         List<PeriodoPeso> periodos = new ArrayList<>();
         Fila previa = null;
         for (LocalDate inicio = desde; inicio.isBefore(hasta); inicio = periodo.siguiente(inicio)) {
@@ -178,7 +210,7 @@ public class IndicadoresPesoService {
                             porcentaje(f.pesoPromedio(), previa == null ? null : previa.pesoPromedio())));
             previa = f;
         }
-        return new IndicadoresPeso(periodo, rodeoId, periodos);
+        return periodos;
     }
 
     private static BigDecimal escala(BigDecimal v, int decimales) {
