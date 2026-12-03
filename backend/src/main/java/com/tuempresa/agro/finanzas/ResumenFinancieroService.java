@@ -1,0 +1,192 @@
+package com.tuempresa.agro.finanzas;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.tuempresa.agro.establecimiento.AccesoEstablecimiento;
+import com.tuempresa.agro.finanzas.FinanzasDtos.PeriodoFinanciero;
+import com.tuempresa.agro.finanzas.FinanzasDtos.ResumenFinanciero;
+import com.tuempresa.agro.finanzas.FinanzasDtos.TotalCategoria;
+import com.tuempresa.agro.finanzas.FinanzasDtos.VentaDto;
+import com.tuempresa.agro.reportes.Periodo;
+import com.tuempresa.agro.tenant.UsuarioActual;
+
+/**
+ * Ventas de animales (desde los eventos VENTA de producción, sin los anulados)
+ * y resumen financiero por periodo: gastos por categoría, ventas y balance.
+ * Todo en USD (los gastos en VES ya guardan su equivalente con la tasa BCV).
+ */
+@Service
+public class ResumenFinancieroService {
+
+    private static final String SQL_VENTAS = """
+            SELECT e.id AS evento_id, e.fecha, e.animal_id, a.identificacion, a.nombre AS nombre_animal,
+                   e.establecimiento_id, e.peso_kg,
+                   CASE WHEN jsonb_typeof(e.datos -> 'precioUsd') = 'number'
+                        THEN (e.datos ->> 'precioUsd')::numeric END AS precio_usd,
+                   e.datos ->> 'comprador' AS comprador,
+                   e.datos ->> 'guiaMovilizacion' AS guia_movilizacion
+            FROM evento_animal e
+            JOIN animal a ON a.id = e.animal_id AND a.cliente_id = e.cliente_id
+            WHERE e.cliente_id = :cliente AND e.tipo = 'VENTA'
+              AND e.fecha >= :desde AND e.fecha < :hasta
+              AND NOT EXISTS (
+                  SELECT 1 FROM evento_animal an
+                  WHERE an.cliente_id = e.cliente_id AND an.animal_id = e.animal_id
+                    AND an.tipo = 'ANULACION' AND an.datos ->> 'eventoId' = e.id::text)
+              %s
+            ORDER BY e.fecha DESC
+            """;
+
+    private static final String SQL_GASTOS = """
+            SELECT c.fecha, i.categoria, i.monto_usd
+            FROM item_comprobante i
+            JOIN comprobante c ON c.id = i.comprobante_id AND c.cliente_id = i.cliente_id
+            WHERE c.cliente_id = :cliente AND c.tipo = 'COMPRA' AND c.estado = 'REGISTRADO'
+              AND c.fecha >= :desde AND c.fecha < :hasta
+              %s
+            """;
+
+    record FilaGasto(LocalDate fecha, CategoriaGasto categoria, BigDecimal montoUsd) {
+    }
+
+    private final JdbcClient jdbc;
+    private final AccesoEstablecimiento acceso;
+
+    public ResumenFinancieroService(JdbcClient jdbc, AccesoEstablecimiento acceso) {
+        this.jdbc = jdbc;
+        this.acceso = acceso;
+    }
+
+    @Transactional(readOnly = true)
+    public List<VentaDto> ventas(UUID establecimientoId, LocalDate desde, LocalDate hasta) {
+        UsuarioActual u = UsuarioActual.requerido();
+        if (establecimientoId != null) {
+            acceso.verificarLectura(establecimientoId);
+        }
+        LocalDate fin = hasta != null ? hasta.plusDays(1) : LocalDate.now(Periodo.ZONA).plusDays(1);
+        LocalDate inicio = desde != null ? desde : fin.minusMonths(12);
+        return consultarVentas(u.clienteId(), establecimientoId, inicio, fin);
+    }
+
+    @Transactional(readOnly = true)
+    public ResumenFinanciero resumen(Periodo periodo, UUID establecimientoId) {
+        UsuarioActual u = UsuarioActual.requerido();
+        if (establecimientoId != null) {
+            acceso.verificarLectura(establecimientoId);
+        }
+        Periodo.Rango rango = periodo.rangoHasta(LocalDate.now(Periodo.ZONA));
+
+        // Acumuladores por inicio de periodo, en orden.
+        Map<LocalDate, Acumulado> porPeriodo = new LinkedHashMap<>();
+        for (LocalDate inicio : periodo.inicios(rango)) {
+            porPeriodo.put(inicio, new Acumulado());
+        }
+        Map<CategoriaGasto, BigDecimal> totalesCategoria = new EnumMap<>(CategoriaGasto.class);
+
+        for (FilaGasto g : consultarGastos(u.clienteId(), establecimientoId, rango)) {
+            Acumulado a = porPeriodo.get(periodo.inicioDe(g.fecha()));
+            if (a == null) {
+                continue;
+            }
+            a.gastos = a.gastos.add(g.montoUsd());
+            a.porCategoria.merge(g.categoria(), g.montoUsd(), BigDecimal::add);
+            totalesCategoria.merge(g.categoria(), g.montoUsd(), BigDecimal::add);
+        }
+        for (VentaDto v : consultarVentas(u.clienteId(), establecimientoId, rango.desde(), rango.hasta())) {
+            Acumulado a = porPeriodo.get(periodo.inicioDe(v.fecha().atZone(Periodo.ZONA).toLocalDate()));
+            if (a == null) {
+                continue;
+            }
+            a.cabezas++;
+            if (v.pesoKg() != null) {
+                a.kg = a.kg.add(v.pesoKg());
+            }
+            if (v.precioUsd() != null) {
+                a.ventas = a.ventas.add(v.precioUsd());
+            } else {
+                a.sinPrecio++;
+            }
+        }
+
+        List<PeriodoFinanciero> periodos = new ArrayList<>();
+        BigDecimal totalGastos = BigDecimal.ZERO;
+        BigDecimal totalVentas = BigDecimal.ZERO;
+        for (var e : porPeriodo.entrySet()) {
+            Acumulado a = e.getValue();
+            periodos.add(new PeriodoFinanciero(e.getKey(), a.gastos, a.ventas, a.ventas.subtract(a.gastos),
+                    a.cabezas, a.kg, a.sinPrecio, a.porCategoria));
+            totalGastos = totalGastos.add(a.gastos);
+            totalVentas = totalVentas.add(a.ventas);
+        }
+        List<TotalCategoria> categorias = totalesCategoria.entrySet().stream()
+                .sorted(Map.Entry.<CategoriaGasto, BigDecimal>comparingByValue(Comparator.reverseOrder()))
+                .map(e -> new TotalCategoria(e.getKey(), e.getKey().etiqueta(), e.getValue()))
+                .toList();
+
+        return new ResumenFinanciero(periodo, establecimientoId, periodos, categorias, totalGastos, totalVentas,
+                totalVentas.subtract(totalGastos));
+    }
+
+    // ------------------------------------------------------------------ consultas
+
+    private List<VentaDto> consultarVentas(UUID clienteId, UUID establecimientoId, LocalDate desde, LocalDate hasta) {
+        var q = jdbc.sql(SQL_VENTAS.formatted(establecimientoId == null ? "" : "AND e.establecimiento_id = :est"))
+                .param("cliente", clienteId)
+                .param("desde", inicioDelDia(desde))
+                .param("hasta", inicioDelDia(hasta));
+        if (establecimientoId != null) {
+            q = q.param("est", establecimientoId);
+        }
+        return q.query((rs, i) -> new VentaDto(
+                rs.getObject("evento_id", UUID.class),
+                rs.getObject("fecha", OffsetDateTime.class).toInstant(),
+                rs.getObject("animal_id", UUID.class),
+                rs.getString("identificacion"),
+                rs.getString("nombre_animal"),
+                rs.getObject("establecimiento_id", UUID.class),
+                rs.getBigDecimal("peso_kg"),
+                rs.getBigDecimal("precio_usd"),
+                rs.getString("comprador"),
+                rs.getString("guia_movilizacion"))).list();
+    }
+
+    private List<FilaGasto> consultarGastos(UUID clienteId, UUID establecimientoId, Periodo.Rango rango) {
+        var q = jdbc.sql(SQL_GASTOS.formatted(establecimientoId == null ? "" : "AND c.establecimiento_id = :est"))
+                .param("cliente", clienteId)
+                .param("desde", rango.desde())
+                .param("hasta", rango.hasta());
+        if (establecimientoId != null) {
+            q = q.param("est", establecimientoId);
+        }
+        return q.query((rs, i) -> new FilaGasto(
+                rs.getObject("fecha", LocalDate.class),
+                CategoriaGasto.valueOf(rs.getString("categoria")),
+                rs.getBigDecimal("monto_usd"))).list();
+    }
+
+    private static OffsetDateTime inicioDelDia(LocalDate d) {
+        return d.atStartOfDay(Periodo.ZONA).toOffsetDateTime();
+    }
+
+    private static final class Acumulado {
+        BigDecimal gastos = BigDecimal.ZERO;
+        BigDecimal ventas = BigDecimal.ZERO;
+        BigDecimal kg = BigDecimal.ZERO;
+        int cabezas;
+        int sinPrecio;
+        final Map<CategoriaGasto, BigDecimal> porCategoria = new EnumMap<>(CategoriaGasto.class);
+    }
+}

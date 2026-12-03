@@ -2,10 +2,8 @@ package com.tuempresa.agro.produccion;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
-import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -17,6 +15,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.tuempresa.agro.establecimiento.AccesoEstablecimiento;
+import com.tuempresa.agro.reportes.Periodo;
 import com.tuempresa.agro.tenant.UsuarioActual;
 
 /**
@@ -30,42 +29,6 @@ import com.tuempresa.agro.tenant.UsuarioActual;
  */
 @Service
 public class IndicadoresPesoService {
-
-    public enum Periodo {
-        SEMANA("1 week", 12), MES("1 month", 12), ANIO("1 year", 5);
-
-        final String intervalo;
-        final int cantidad;
-
-        Periodo(String intervalo, int cantidad) {
-            this.intervalo = intervalo;
-            this.cantidad = cantidad;
-        }
-
-        LocalDate inicioDe(LocalDate d) {
-            return switch (this) {
-                case SEMANA -> d.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
-                case MES -> d.withDayOfMonth(1);
-                case ANIO -> d.withDayOfYear(1);
-            };
-        }
-
-        LocalDate siguiente(LocalDate inicio) {
-            return switch (this) {
-                case SEMANA -> inicio.plusWeeks(1);
-                case MES -> inicio.plusMonths(1);
-                case ANIO -> inicio.plusYears(1);
-            };
-        }
-
-        LocalDate anterior(LocalDate inicio, int n) {
-            return switch (this) {
-                case SEMANA -> inicio.minusWeeks(n);
-                case MES -> inicio.minusMonths(n);
-                case ANIO -> inicio.minusYears(n);
-            };
-        }
-    }
 
     public record PeriodoPeso(
             LocalDate inicio,

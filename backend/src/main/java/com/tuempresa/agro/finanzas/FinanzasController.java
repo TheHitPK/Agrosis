@@ -1,0 +1,104 @@
+package com.tuempresa.agro.finanzas;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import jakarta.validation.Valid;
+
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.tuempresa.agro.finanzas.FinanzasDtos.AnularRequest;
+import com.tuempresa.agro.finanzas.FinanzasDtos.ContactoDto;
+import com.tuempresa.agro.finanzas.FinanzasDtos.ContactoRequest;
+import com.tuempresa.agro.finanzas.FinanzasDtos.GastoDto;
+import com.tuempresa.agro.finanzas.FinanzasDtos.GastoRequest;
+import com.tuempresa.agro.finanzas.FinanzasDtos.ResumenFinanciero;
+import com.tuempresa.agro.finanzas.FinanzasDtos.VentaDto;
+import com.tuempresa.agro.reportes.Periodo;
+
+/** Finanzas internas (5a). Los montos de dinero solo los ven ADMIN y GERENTE. */
+@RestController
+@RequestMapping("/api")
+@PreAuthorize("hasAnyRole('ADMIN', 'GERENTE')")
+public class FinanzasController {
+
+    private final GastoService gastos;
+    private final ResumenFinancieroService resumen;
+
+    public FinanzasController(GastoService gastos, ResumenFinancieroService resumen) {
+        this.gastos = gastos;
+        this.resumen = resumen;
+    }
+
+    // ---- Contactos ----
+    @GetMapping("/contactos")
+    public List<ContactoDto> contactos(@RequestParam(required = false) Contacto.Tipo tipo) {
+        return gastos.contactos(tipo);
+    }
+
+    @PostMapping("/contactos")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ContactoDto crearContacto(@Valid @RequestBody ContactoRequest req) {
+        return gastos.crearContacto(req);
+    }
+
+    // ---- Gastos ----
+    @GetMapping("/finanzas/gastos")
+    public List<GastoDto> listarGastos(
+            @RequestParam(required = false) UUID establecimientoId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate desde,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate hasta) {
+        return gastos.listar(establecimientoId, desde, hasta);
+    }
+
+    @PostMapping("/finanzas/gastos")
+    @ResponseStatus(HttpStatus.CREATED)
+    public GastoDto registrarGasto(@Valid @RequestBody GastoRequest req) {
+        return gastos.registrar(req);
+    }
+
+    @GetMapping("/finanzas/gastos/{id}")
+    public GastoDto gasto(@PathVariable UUID id) {
+        return gastos.detalle(id);
+    }
+
+    @PostMapping("/finanzas/gastos/{id}/anular")
+    public GastoDto anularGasto(@PathVariable UUID id, @Valid @RequestBody AnularRequest req) {
+        return gastos.anular(id, req.motivo());
+    }
+
+    /** Última tasa BCV usada (para proponerla en el formulario). */
+    @GetMapping("/finanzas/tasa-reciente")
+    public Map<String, BigDecimal> tasaReciente() {
+        BigDecimal tasa = gastos.ultimaTasa();
+        return tasa == null ? Map.of() : Map.of("tasaBcv", tasa);
+    }
+
+    // ---- Ventas y resumen ----
+    @GetMapping("/finanzas/ventas")
+    public List<VentaDto> ventas(
+            @RequestParam(required = false) UUID establecimientoId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate desde,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate hasta) {
+        return resumen.ventas(establecimientoId, desde, hasta);
+    }
+
+    @GetMapping("/finanzas/resumen")
+    public ResumenFinanciero resumen(@RequestParam(defaultValue = "MES") Periodo periodo,
+                                     @RequestParam(required = false) UUID establecimientoId) {
+        return resumen.resumen(periodo, establecimientoId);
+    }
+}

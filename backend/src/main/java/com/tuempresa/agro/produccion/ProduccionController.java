@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.tuempresa.agro.reportes.Periodo;
 import com.tuempresa.agro.produccion.ProduccionDtos.AnimalDetalle;
 import com.tuempresa.agro.produccion.ProduccionDtos.AnimalRequest;
 import com.tuempresa.agro.produccion.ProduccionDtos.AnimalResumen;
@@ -66,7 +67,7 @@ public class ProduccionController {
     @GetMapping("/establecimientos/{establecimientoId}/indicadores/peso")
     public IndicadoresPesoService.IndicadoresPeso indicadoresPeso(
             @PathVariable UUID establecimientoId,
-            @RequestParam(defaultValue = "MES") IndicadoresPesoService.Periodo periodo,
+            @RequestParam(defaultValue = "MES") Periodo periodo,
             @RequestParam(required = false) UUID rodeoId,
             @RequestParam(required = false) CategoriaBovina categoria) {
         return indicadores.calcular(establecimientoId, periodo, rodeoId, categoria);

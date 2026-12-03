@@ -71,7 +71,7 @@ public class AuthService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Ya existe una cuenta con ese email");
         }
         UUID clienteId = UUID.randomUUID();
-        String rif = normalizarRif(req.rif());
+        String rif = Rif.normalizar(req.rif());
 
         Usuario admin = TenantContext.ejecutarComo(clienteId, () -> tx.execute(status -> {
             em.persist(new Cliente(clienteId, req.nombreCliente().trim(), rif, req.tipo()));
@@ -105,14 +105,5 @@ public class AuthService {
     private Sesion sesion(UUID usuarioId, UUID clienteId, Usuario.Rol rol, UsuarioInfo u, ClienteInfo c) {
         TokenService.TokenEmitido t = tokens.emitir(usuarioId, clienteId, rol);
         return new Sesion(t.valor(), t.expiraEn(), u, c);
-    }
-
-    /** "j123456789" -> "J-12345678-9". */
-    static String normalizarRif(String rif) {
-        if (rif == null || rif.isBlank()) {
-            return null;
-        }
-        String s = rif.replace("-", "").toUpperCase();
-        return s.charAt(0) + "-" + s.substring(1, 9) + "-" + s.charAt(9);
     }
 }
