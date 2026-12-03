@@ -38,5 +38,8 @@ public interface AnimalRepository extends JpaRepository<Animal, UUID> {
     List<Animal> findByClienteIdAndEstablecimientoIdAndRodeoIdAndEstado(
             UUID clienteId, UUID establecimientoId, UUID rodeoId, Animal.Estado estado);
 
+    @EntityGraph(attributePaths = "raza")
+    Optional<Animal> findByClienteIdAndQrToken(UUID clienteId, UUID qrToken);
+
     List<Animal> findByClienteIdAndIdIn(UUID clienteId, java.util.Collection<UUID> ids);
 }

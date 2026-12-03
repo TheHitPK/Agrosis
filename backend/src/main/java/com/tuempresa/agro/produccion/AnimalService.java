@@ -25,6 +25,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.tuempresa.agro.config.AgroProperties;
 import com.tuempresa.agro.config.TenantContext;
 import com.tuempresa.agro.establecimiento.AccesoEstablecimiento;
 import com.tuempresa.agro.produccion.EventoAnimal.Tipo;
@@ -80,9 +81,12 @@ public class AnimalService {
     private final RazaRepository razas;
     private final RodeoRepository rodeos;
     private final EntityManager em;
+    private final String urlBaseQr;
 
     public AnimalService(AccesoEstablecimiento acceso, AnimalRepository animales, EventoAnimalRepository eventos,
-                         EspecieRepository especies, RazaRepository razas, RodeoRepository rodeos, EntityManager em) {
+                         EspecieRepository especies, RazaRepository razas, RodeoRepository rodeos, EntityManager em,
+                         AgroProperties props) {
+        this.urlBaseQr = props.qr().urlBase().replaceAll("/+$", "");
         this.acceso = acceso;
         this.animales = animales;
         this.eventos = eventos;
@@ -470,7 +474,7 @@ public class AnimalService {
                 a.getSexo(), a.getEspecieId(), RazaDto.de(a.getRaza()), cat, cat == null ? null : cat.etiqueta(),
                 edad, RodeoDto.de(rodeo), a.getEstado(), a.getPesoActualKg(), a.getFechaUltimoPeso(),
                 a.getEstadoReproductivo(), a.enRetiroCarne(hoy) ? a.getRetiroCarneHasta() : null,
-                a.getCondicionCorporal());
+                a.getCondicionCorporal(), a.getFotoId());
     }
 
     @Transactional(readOnly = true)
@@ -522,7 +526,12 @@ public class AnimalService {
         return new AnimalDetalle(resumen(a, rodeo, hoy), a.getFechaNacimiento(), a.getOrigen(),
                 AnimalRef.de(madre), AnimalRef.de(padre), criasMadre.stream().map(AnimalRef::de).toList(),
                 a.getNumeroPartos(), a.getFechaUltimoParto(), a.isDestetado(), a.getFechaBaja(), gdp(eventosDto),
-                a.getQrToken(), salud, amamantando, comoPadre, eventosDto);
+                a.getQrToken(), urlQr(a), salud, amamantando, comoPadre, eventosDto);
+    }
+
+    /** Lo que va impreso en el QR del arete. Abre la app en la ficha del animal (con sesión iniciada). */
+    public String urlQr(Animal a) {
+        return urlBaseQr + "/#/a/" + a.getQrToken();
     }
 
     /**

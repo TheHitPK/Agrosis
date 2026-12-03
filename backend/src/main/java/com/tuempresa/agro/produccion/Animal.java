@@ -135,7 +135,15 @@ public class Animal {
     @Column(name = "fecha_ultima_revision")
     private Instant fechaUltimaRevision;
 
+    /** Foto actual (no es proyección: se cambia subiendo otra). */
+    @Column(name = "foto_id")
+    private UUID fotoId;
+
     protected Animal() {
+    }
+
+    public void cambiarFoto(UUID archivoId) {
+        this.fotoId = archivoId;
     }
 
     public Animal(UUID clienteId, UUID establecimientoId, Short especieId, Raza raza, String identificacion,
@@ -204,4 +212,5 @@ public class Animal {
     public BigDecimal getCondicionCorporal() { return condicionCorporal; }
     public Apetito getApetito() { return apetito; }
     public Instant getFechaUltimaRevision() { return fechaUltimaRevision; }
+    public UUID getFotoId() { return fotoId; }
 }

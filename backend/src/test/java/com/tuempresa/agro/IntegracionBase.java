@@ -50,6 +50,18 @@ public abstract class IntegracionBase {
         r.add("spring.datasource.password", () -> "agro_app_test");
         r.add("spring.flyway.user", DB::getUsername);
         r.add("spring.flyway.password", DB::getPassword);
+        r.add("agro.archivos.directorio", () -> ARCHIVOS.toString());
+    }
+
+    /** Fotos de los tests: carpeta temporal, no la de desarrollo. */
+    static final java.nio.file.Path ARCHIVOS;
+
+    static {
+        try {
+            ARCHIVOS = java.nio.file.Files.createTempDirectory("agro-archivos-test");
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
     }
 
     protected static final ParameterizedTypeReference<Map<String, Object>> MAPA = new ParameterizedTypeReference<>() {

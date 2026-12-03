@@ -72,6 +72,11 @@ public final class ProduccionDtos {
         }
     }
 
+    /** Una etiqueta de la hoja imprimible de QR. */
+    public record EtiquetaQr(UUID animalId, String identificacion, String nombre, Animal.Sexo sexo, String rodeo,
+                             String qrUrl) {
+    }
+
     public record AnimalResumen(
             UUID id,
             UUID establecimientoId,
@@ -90,7 +95,9 @@ public final class ProduccionDtos {
             Animal.EstadoReproductivo estadoReproductivo,
             /** Null si no está en retiro hoy. */
             LocalDate retiroCarneHasta,
-            BigDecimal condicionCorporal) {
+            BigDecimal condicionCorporal,
+            /** Foto actual (con su arete); se descarga de /api/archivos/{fotoId}. */
+            UUID fotoId) {
     }
 
     /** Próxima dosis pendiente de un producto (la última aplicación manda). */
@@ -139,6 +146,8 @@ public final class ProduccionDtos {
             /** Ganancia diaria de peso entre las dos últimas pesadas (kg/día). */
             BigDecimal gdpKgDia,
             UUID qrToken,
+            /** Contenido del QR del arete. */
+            String qrUrl,
             Salud salud,
             /** Solo hembras con cría al pie. */
             Amamantando amamantando,

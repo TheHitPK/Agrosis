@@ -11,3 +11,6 @@ Thumbs.db
 # Variables de entorno locales
 .env
 .env.*
+
+# Fotos y archivos subidos en desarrollo
+backend/datos/

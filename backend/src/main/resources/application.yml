@@ -29,6 +29,12 @@ spring:
     problemdetails:
       enabled: true
 
+  # Fotos de animales y facturas escaneadas.
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 11MB
+
 agro:
   jwt:
     # Solo para desarrollo local. En cualquier otro entorno definir AGRO_JWT_SECRET (>= 32 bytes).
@@ -37,6 +43,12 @@ agro:
     emisor: agro-backend
   cors:
     origenes: ${AGRO_CORS_ORIGENES:http://localhost:[*],http://127.0.0.1:[*]}
+  archivos:
+    # Disco local en v1. Para la nube, otra implementación de AlmacenArchivos.
+    directorio: ${AGRO_ARCHIVOS_DIR:./datos/archivos}
+  qr:
+    # Dirección pública de la app web; el QR del arete apunta a <urlBase>/#/a/<qrToken>.
+    url-base: ${AGRO_QR_URL_BASE:http://localhost:5600}
 
 management:
   endpoints:

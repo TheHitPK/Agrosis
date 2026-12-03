@@ -1,11 +1,14 @@
 package com.tuempresa.agro.produccion;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.UUID;
 
 import jakarta.validation.Valid;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -20,6 +23,7 @@ import com.tuempresa.agro.produccion.ProduccionDtos.AnimalDetalle;
 import com.tuempresa.agro.produccion.ProduccionDtos.AnimalRequest;
 import com.tuempresa.agro.produccion.ProduccionDtos.AnimalResumen;
 import com.tuempresa.agro.produccion.ProduccionDtos.EspecieDto;
+import com.tuempresa.agro.produccion.ProduccionDtos.EtiquetaQr;
 import com.tuempresa.agro.produccion.ProduccionDtos.EventoRequest;
 import com.tuempresa.agro.produccion.ProduccionDtos.RazaDto;
 import com.tuempresa.agro.produccion.ProduccionDtos.RodeoDto;
@@ -33,8 +37,11 @@ public class ProduccionController {
     private final CatalogoProduccionService catalogo;
     private final IndicadoresPesoService indicadores;
 
+    private final IdentificacionAnimalService identificacion;
+
     public ProduccionController(AnimalService animales, CatalogoProduccionService catalogo,
-                                IndicadoresPesoService indicadores) {
+                                IndicadoresPesoService indicadores, IdentificacionAnimalService identificacion) {
+        this.identificacion = identificacion;
         this.animales = animales;
         this.catalogo = catalogo;
         this.indicadores = indicadores;
@@ -89,6 +96,25 @@ public class ProduccionController {
     @GetMapping("/animales/{animalId}")
     public AnimalDetalle animal(@PathVariable UUID animalId) {
         return animales.detalle(animalId);
+    }
+
+    /** Foto del animal con su arete (JPG o PNG, hasta 10 MB). Devuelve la ficha. */
+    @PostMapping(path = "/animales/{animalId}/foto", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public AnimalDetalle cambiarFoto(@PathVariable UUID animalId, @RequestParam("foto") MultipartFile foto)
+            throws IOException {
+        return identificacion.cambiarFoto(animalId, foto.getBytes());
+    }
+
+    /** Lector de QR: token del arete → ficha. */
+    @GetMapping("/animales/qr/{qrToken}")
+    public AnimalDetalle porQr(@PathVariable UUID qrToken) {
+        return identificacion.porQr(qrToken);
+    }
+
+    @GetMapping("/establecimientos/{establecimientoId}/etiquetas-qr")
+    public List<EtiquetaQr> etiquetasQr(@PathVariable UUID establecimientoId,
+                                        @RequestParam(required = false) UUID rodeoId) {
+        return identificacion.etiquetas(establecimientoId, rodeoId);
     }
 
     /** Devuelve la ficha completa ya recalculada, para que la app la pinte sin otra llamada. */
