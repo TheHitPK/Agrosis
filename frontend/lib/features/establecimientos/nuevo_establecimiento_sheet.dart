@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/api.dart';
+import '../../ui/componentes.dart';
 import '../../ui/tema.dart';
 import 'establecimiento.dart';
 
@@ -51,7 +52,7 @@ class _FormularioEstablecimientoState extends State<_FormularioEstablecimiento> 
     super.dispose();
   }
 
-  double? _numero(String s) => double.tryParse(s.trim().replaceAll('.', '').replaceAll(',', '.'));
+  double? _numero(String s) => leerNumero(s);
 
   Future<void> _guardar() async {
     setState(() => _error = null);

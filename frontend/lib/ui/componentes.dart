@@ -267,6 +267,30 @@ String formatearNumero(num v, {int decimales = 1}) {
   return negativo ? '-$texto' : texto;
 }
 
+/// Monto con 2 decimales fijos: 284.8 -> "284,80"; 1234567 -> "1.234.567,00".
+String formatearMonto(num v) {
+  final negativo = v < 0;
+  final centavos = (v.abs() * 100).round();
+  final miles = (centavos ~/ 100).toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => '.');
+  final texto = '$miles,${(centavos % 100).toString().padLeft(2, '0')}';
+  return negativo ? '-$texto' : texto;
+}
+
+final _milesConPunto = RegExp(r'^[1-9]\d{0,2}(\.\d{3})+$');
+
+/// Lee un número escrito a la venezolana o a la inglesa:
+/// "1.234,5" -> 1234.5 · "1.500" -> 1500 · "0.5" -> 0.5 · "12,75" -> 12.75 · "" -> null.
+double? leerNumero(String texto) {
+  var s = texto.trim().replaceAll(' ', '');
+  if (s.isEmpty) return null;
+  if (s.contains(',')) {
+    s = s.replaceAll('.', '').replaceAll(',', '.');
+  } else if (_milesConPunto.hasMatch(s)) {
+    s = s.replaceAll('.', '');
+  }
+  return double.tryParse(s);
+}
+
 /// 14 meses -> "1 año 2 meses"
 String formatearEdad(int meses) {
   if (meses < 1) return 'menos de 1 mes';

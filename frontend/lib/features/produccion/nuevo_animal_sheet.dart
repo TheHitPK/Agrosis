@@ -127,10 +127,7 @@ class _FormularioAnimalState extends State<_FormularioAnimal> {
   /// Una vaca adulta de inventario o compra ya parió antes: sin este dato saldría como novilla.
   bool get _pidePartosPrevios => _sexo == Sexo.h && _origen != Origen.nacimiento;
 
-  static double? _numero(String s) {
-    final t = s.trim();
-    return t.isEmpty ? null : double.tryParse(t.replaceAll('.', '').replaceAll(',', '.'));
-  }
+  static double? _numero(String s) => leerNumero(s);
 
   @override
   Widget build(BuildContext context) {

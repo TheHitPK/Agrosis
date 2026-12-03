@@ -92,10 +92,7 @@ class _FormularioEventoState extends State<_FormularioEvento> {
     }
   }
 
-  static double? _num(String s) {
-    final t = s.trim();
-    return t.isEmpty ? null : double.tryParse(t.replaceAll('.', '').replaceAll(',', '.'));
-  }
+  static double? _num(String s) => leerNumero(s);
 
   String? _validarPeso(String? v, {required bool requerido, double max = 2500}) {
     if (v == null || v.trim().isEmpty) return requerido ? 'Indica el peso' : null;
