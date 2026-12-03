@@ -1,7 +1,9 @@
 package com.tuempresa.agro.produccion;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
@@ -24,6 +26,14 @@ public final class ProyeccionAnimal {
     public static final String DATO_EVENTO_ANULADO = "eventoId";
     /** En INGRESO: partos que la hembra tuvo antes de llegar (inventario inicial / compra). */
     public static final String DATO_PARTOS_PREVIOS = "partosPrevios";
+    /** En aplicaciones sanitarias: último día de retiro (yyyy-MM-dd), calculado al registrar. */
+    public static final String DATO_RETIRO_CARNE = "retiroCarneHasta";
+    public static final String DATO_RETIRO_LECHE = "retiroLecheHasta";
+    /** En REVISION. */
+    public static final String DATO_CONDICION = "condicionCorporal";
+    public static final String DATO_APETITO = "apetito";
+    /** En SERVICIO: el toro (animal) que sirvió. */
+    public static final String DATO_TORO = "toroId";
 
     /** Estado mutable usado solo durante el cálculo. */
     public static final class Estado {
@@ -36,6 +46,11 @@ public final class ProyeccionAnimal {
         int partos;
         Instant fechaUltimoParto;
         boolean destetado;
+        LocalDate retiroCarneHasta;
+        LocalDate retiroLecheHasta;
+        BigDecimal condicionCorporal;
+        Animal.Apetito apetito;
+        Instant fechaUltimaRevision;
     }
 
     private ProyeccionAnimal() {
@@ -92,10 +107,37 @@ public final class ProyeccionAnimal {
             case DESTETE -> s.destetado = true;
             case VENTA -> baja(s, Animal.Estado.VENDIDO, e.getFecha());
             case MUERTE -> baja(s, Animal.Estado.MUERTO, e.getFecha());
+            case VACUNACION, DESPARASITACION, TRATAMIENTO -> {
+                // Varios productos pueden solaparse: manda el retiro que termina más tarde.
+                s.retiroCarneHasta = masTarde(s.retiroCarneHasta, fecha(e.dato(DATO_RETIRO_CARNE)));
+                s.retiroLecheHasta = masTarde(s.retiroLecheHasta, fecha(e.dato(DATO_RETIRO_LECHE)));
+            }
+            case REVISION -> {
+                s.fechaUltimaRevision = e.getFecha();
+                String cc = e.dato(DATO_CONDICION);
+                if (cc != null) {
+                    s.condicionCorporal = new BigDecimal(cc).setScale(1, RoundingMode.HALF_UP);
+                }
+                String apetito = e.dato(DATO_APETITO);
+                if (apetito != null) {
+                    s.apetito = Animal.Apetito.valueOf(apetito);
+                }
+            }
             case PESADA, OBSERVACION, ANULACION -> {
                 // PESADA ya se aplicó arriba; el resto no cambia el estado.
             }
         }
+    }
+
+    private static LocalDate fecha(String iso) {
+        return iso == null ? null : LocalDate.parse(iso);
+    }
+
+    private static LocalDate masTarde(LocalDate a, LocalDate b) {
+        if (a == null) {
+            return b;
+        }
+        return b == null || a.isAfter(b) ? a : b;
     }
 
     private static void baja(Estado s, Animal.Estado estado, Instant fecha) {

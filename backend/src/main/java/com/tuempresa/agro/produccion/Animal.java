@@ -115,11 +115,31 @@ public class Animal {
     @Column(nullable = false)
     private boolean destetado;
 
+    public enum Apetito { NORMAL, BAJO, NO_COME }
+
+    /** Último día de retiro de carne por un producto aplicado (no se puede vender antes). */
+    @Column(name = "retiro_carne_hasta")
+    private LocalDate retiroCarneHasta;
+
+    @Column(name = "retiro_leche_hasta")
+    private LocalDate retiroLecheHasta;
+
+    /** Escala 1 (muy flaca) a 5 (obesa), de la última revisión. */
+    @Column(name = "condicion_corporal", precision = 2, scale = 1)
+    private BigDecimal condicionCorporal;
+
+    @Enumerated(EnumType.STRING)
+    @Column(length = 10)
+    private Apetito apetito;
+
+    @Column(name = "fecha_ultima_revision")
+    private Instant fechaUltimaRevision;
+
     protected Animal() {
     }
 
     public Animal(UUID clienteId, UUID establecimientoId, Short especieId, Raza raza, String identificacion,
-                  String nombre, Sexo sexo, LocalDate fechaNacimiento, UUID madreId, Origen origen) {
+                  String nombre, Sexo sexo, LocalDate fechaNacimiento, UUID madreId, UUID padreId, Origen origen) {
         this.clienteId = clienteId;
         this.establecimientoId = establecimientoId;
         this.especieId = especieId;
@@ -129,6 +149,7 @@ public class Animal {
         this.sexo = sexo;
         this.fechaNacimiento = fechaNacimiento;
         this.madreId = madreId;
+        this.padreId = padreId;
         this.origen = origen;
         this.qrToken = UUID.randomUUID();
     }
@@ -144,6 +165,16 @@ public class Animal {
         this.numeroPartos = (short) p.partos;
         this.fechaUltimoParto = p.fechaUltimoParto;
         this.destetado = p.destetado;
+        this.retiroCarneHasta = p.retiroCarneHasta;
+        this.retiroLecheHasta = p.retiroLecheHasta;
+        this.condicionCorporal = p.condicionCorporal;
+        this.apetito = p.apetito;
+        this.fechaUltimaRevision = p.fechaUltimaRevision;
+    }
+
+    /** ¿Tiene retiro de carne vigente en esa fecha? (No se puede vender para consumo.) */
+    public boolean enRetiroCarne(LocalDate fecha) {
+        return retiroCarneHasta != null && !fecha.isAfter(retiroCarneHasta);
     }
 
     public UUID getId() { return id; }
@@ -168,4 +199,9 @@ public class Animal {
     public int getNumeroPartos() { return numeroPartos; }
     public Instant getFechaUltimoParto() { return fechaUltimoParto; }
     public boolean isDestetado() { return destetado; }
+    public LocalDate getRetiroCarneHasta() { return retiroCarneHasta; }
+    public LocalDate getRetiroLecheHasta() { return retiroLecheHasta; }
+    public BigDecimal getCondicionCorporal() { return condicionCorporal; }
+    public Apetito getApetito() { return apetito; }
+    public Instant getFechaUltimaRevision() { return fechaUltimaRevision; }
 }

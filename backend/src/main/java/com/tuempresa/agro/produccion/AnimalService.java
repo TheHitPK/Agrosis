@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.Period;
 import java.time.ZoneId;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,12 +21,17 @@ import jakarta.persistence.EntityManager;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.tuempresa.agro.config.TenantContext;
 import com.tuempresa.agro.establecimiento.AccesoEstablecimiento;
 import com.tuempresa.agro.produccion.EventoAnimal.Tipo;
+import com.tuempresa.agro.produccion.ProduccionDtos.Amamantando;
+import com.tuempresa.agro.produccion.ProduccionDtos.ComoPadre;
+import com.tuempresa.agro.produccion.ProduccionDtos.ProximaDosis;
+import com.tuempresa.agro.produccion.ProduccionDtos.Salud;
 import com.tuempresa.agro.produccion.ProduccionDtos.AnimalDetalle;
 import com.tuempresa.agro.produccion.ProduccionDtos.AnimalRef;
 import com.tuempresa.agro.produccion.ProduccionDtos.AnimalRequest;
@@ -47,8 +53,19 @@ public class AnimalService {
     private static final Duration TOLERANCIA_FUTURO = Duration.ofMinutes(10);
 
     /** Claves de {@code datos} aceptadas por tipo de evento (el resto se descarta). */
+    /** Datos de una aplicación de producto; los arma sanidad.AplicacionSanitariaService. */
+    private static final Set<String> DATOS_APLICACION = Set.of(
+            "productoId", "producto", "tipoProducto", "dosis", "unidad", "via",
+            ProyeccionAnimal.DATO_RETIRO_CARNE, ProyeccionAnimal.DATO_RETIRO_LECHE,
+            "proximaDosis", "aplicadoPor", "diagnostico", "costoUsd", "loteAplicacion");
+
     private static final Map<Tipo, Set<String>> DATOS_PERMITIDOS = Map.ofEntries(
-            Map.entry(Tipo.SERVICIO, Set.of("tipoServicio", "toro")),
+            Map.entry(Tipo.SERVICIO, Set.of("tipoServicio", "toro", ProyeccionAnimal.DATO_TORO)),
+            Map.entry(Tipo.VACUNACION, DATOS_APLICACION),
+            Map.entry(Tipo.DESPARASITACION, DATOS_APLICACION),
+            Map.entry(Tipo.TRATAMIENTO, DATOS_APLICACION),
+            Map.entry(Tipo.REVISION, Set.of("diagnostico", "veterinario", ProyeccionAnimal.DATO_CONDICION,
+                    ProyeccionAnimal.DATO_APETITO, "temperatura", "proximaRevision")),
             Map.entry(Tipo.DIAGNOSTICO_PRENEZ, Set.of(ProyeccionAnimal.DATO_RESULTADO, "mesesGestacion")),
             Map.entry(Tipo.PARTO, Set.of("tipoParto")),
             Map.entry(Tipo.CAMBIO_RODEO, Set.of(ProyeccionAnimal.DATO_RODEO)),
@@ -142,7 +159,7 @@ public class AnimalService {
         }
 
         Animal a = nuevoAnimal(u.clienteId(), establecimientoId, especieId, r.razaId(), r.identificacion(),
-                r.nombre(), r.sexo(), r.fechaNacimiento(), madre, r.origen());
+                r.nombre(), r.sexo(), r.fechaNacimiento(), madre, null, r.origen());
 
         Map<String, Object> datos = new HashMap<>();
         datos.put("origen", r.origen().name());
@@ -165,17 +182,32 @@ public class AnimalService {
 
     @Transactional
     public AnimalDetalle registrarEvento(UUID animalId, EventoRequest r) {
+        if (r.tipo().aplicaProducto()) {
+            throw invalido("Las vacunas, desparasitaciones y tratamientos se registran en /api/sanidad/aplicaciones");
+        }
         Animal a = buscar(animalId);
         UsuarioActual u = acceso.verificarEscritura(a.getEstablecimientoId());
+        registrar(a, r, u);
+        return armarDetalle(a);
+    }
 
+    /**
+     * Núcleo del registro de un evento, sin armar la ficha. Lo usa también
+     * sanidad para las aplicaciones (individuales y masivas). El llamador ya
+     * verificó el acceso de escritura al establecimiento del animal.
+     *
+     * @return false si el evento ya existía (reintento con el mismo id).
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean registrar(Animal a, EventoRequest r, UsuarioActual u) {
         // Idempotencia: un reintento con el mismo id no duplica el evento.
         if (r.id() != null) {
             var previo = eventos.findFirstByClienteIdAndId(u.clienteId(), r.id());
             if (previo.isPresent()) {
-                if (!previo.get().getAnimalId().equals(animalId)) {
+                if (!previo.get().getAnimalId().equals(a.getId())) {
                     throw new ResponseStatusException(HttpStatus.CONFLICT, "Ese id de evento ya existe en otro animal");
                 }
-                return armarDetalle(a);
+                return false;
             }
         }
 
@@ -197,7 +229,7 @@ public class AnimalService {
         }
 
         Map<String, Object> datos = filtrarDatos(tipo, r.datos());
-        validarPorTipo(a, tipo, r, datos);
+        validarPorTipo(a, tipo, r, datos, fecha);
 
         if (tipo == Tipo.PARTO && r.cria() != null) {
             Animal cria = registrarCria(a, r.cria(), fecha, u);
@@ -206,11 +238,43 @@ public class AnimalService {
 
         em.persist(new EventoAnimal(r.id(), fecha, a, tipo, r.pesoKg(), datos, r.observacion(), u.id()));
         recalcular(a);
-        return armarDetalle(a);
+        return true;
     }
 
-    private void validarPorTipo(Animal a, Tipo tipo, EventoRequest r, Map<String, Object> datos) {
+    private void validarPorTipo(Animal a, Tipo tipo, EventoRequest r, Map<String, Object> datos, Instant fecha) {
         switch (tipo) {
+            case VENTA -> {
+                LocalDate dia = fecha.atZone(ZONA).toLocalDate();
+                if (a.enRetiroCarne(dia)) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "El animal está en período de retiro de carne hasta el " + a.getRetiroCarneHasta()
+                                    + " por un medicamento aplicado: no se puede vender para consumo antes de esa fecha");
+                }
+            }
+            case REVISION -> {
+                Object cc = datos.get(ProyeccionAnimal.DATO_CONDICION);
+                if (cc != null) {
+                    double v = numero(cc, "condición corporal");
+                    if (v < 1 || v > 5) {
+                        throw invalido("La condición corporal va de 1 a 5");
+                    }
+                }
+                Object apetito = datos.get(ProyeccionAnimal.DATO_APETITO);
+                if (apetito != null && Arrays.stream(Animal.Apetito.values()).noneMatch(x -> x.name().equals(apetito))) {
+                    throw invalido("Apetito: NORMAL, BAJO o NO_COME");
+                }
+                Object temp = datos.get("temperatura");
+                if (temp != null) {
+                    double t = numero(temp, "temperatura");
+                    if (t < 34 || t > 44) {
+                        throw invalido("Temperatura fuera de rango (34–44 °C)");
+                    }
+                }
+                if (cc == null && apetito == null && temp == null && datos.get("diagnostico") == null
+                        && (r.observacion() == null || r.observacion().isBlank())) {
+                    throw invalido("La revisión necesita al menos un dato: condición, apetito, temperatura o diagnóstico");
+                }
+            }
             case PESADA -> {
                 if (r.pesoKg() == null) {
                     throw invalido("Indica el peso en kg");
@@ -226,6 +290,15 @@ public class AnimalService {
                 Object t = datos.get("tipoServicio");
                 if (t != null && !"MONTA".equals(t) && !"IA".equals(t)) {
                     throw invalido("Tipo de servicio: MONTA o IA");
+                }
+                Object toroId = datos.get(ProyeccionAnimal.DATO_TORO);
+                if (toroId != null) {
+                    Animal toro = animales.findByIdAndClienteId(uuid(toroId.toString()), a.getClienteId())
+                            .orElseThrow(() -> invalido("Toro inexistente"));
+                    if (toro.getSexo() != Animal.Sexo.M || !toro.getEspecieId().equals(a.getEspecieId())) {
+                        throw invalido("El toro debe ser un macho de la misma especie");
+                    }
+                    datos.put("toro", toro.getIdentificacion()); // texto legible para el historial
                 }
             }
             case CAMBIO_RODEO -> {
@@ -260,7 +333,8 @@ public class AnimalService {
         Integer razaId = c.razaId() != null ? c.razaId() : (madre.getRaza() != null ? madre.getRaza().getId() : null);
         LocalDate nacimiento = fecha.atZone(ZONA).toLocalDate();
         Animal cria = nuevoAnimal(madre.getClienteId(), madre.getEstablecimientoId(), madre.getEspecieId(), razaId,
-                c.identificacion(), null, c.sexo(), nacimiento, madre, Animal.Origen.NACIMIENTO);
+                c.identificacion(), null, c.sexo(), nacimiento, madre, padreProbable(madre, fecha),
+                Animal.Origen.NACIMIENTO);
 
         Map<String, Object> datos = new HashMap<>();
         datos.put("origen", Animal.Origen.NACIMIENTO.name());
@@ -272,13 +346,42 @@ public class AnimalService {
         return cria;
     }
 
+    /** Toro del último servicio vigente (no anulado) de la madre antes del parto. */
+    private UUID padreProbable(Animal madre, Instant parto) {
+        List<EventoAnimal> historial =
+                eventos.findByClienteIdAndAnimalIdOrderByFechaDescRegistradoEnDesc(madre.getClienteId(), madre.getId());
+        Set<String> anulados = anulados(historial);
+        return historial.stream()
+                .filter(e -> e.getTipo() == Tipo.SERVICIO && e.getFecha().isBefore(parto)
+                        && e.dato(ProyeccionAnimal.DATO_TORO) != null && !anulados.contains(e.getId().toString()))
+                .findFirst()
+                .map(e -> UUID.fromString(e.dato(ProyeccionAnimal.DATO_TORO)))
+                .orElse(null);
+    }
+
+    private static Set<String> anulados(List<EventoAnimal> historial) {
+        return historial.stream()
+                .filter(e -> e.getTipo() == Tipo.ANULACION)
+                .map(e -> e.dato(ProyeccionAnimal.DATO_EVENTO_ANULADO))
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+    }
+
+    private static double numero(Object v, String campo) {
+        try {
+            return Double.parseDouble(v.toString());
+        } catch (NumberFormatException e) {
+            throw invalido("Valor inválido para " + campo + ": " + v);
+        }
+    }
+
     // ------------------------------------------------------------------
     // Auxiliares
     // ------------------------------------------------------------------
 
     private Animal nuevoAnimal(UUID clienteId, UUID establecimientoId, short especieId, Integer razaId,
                                String identificacion, String nombre, Animal.Sexo sexo, LocalDate nacimiento,
-                               Animal madre, Animal.Origen origen) {
+                               Animal madre, UUID padreId, Animal.Origen origen) {
         String ident = identificacion.trim().toUpperCase();
         if (animales.existeIdentificacion(establecimientoId, especieId, ident)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -293,7 +396,7 @@ public class AnimalService {
         }
         Animal a = new Animal(clienteId, establecimientoId, especieId, raza, ident,
                 nombre == null || nombre.isBlank() ? null : nombre.trim(), sexo, nacimiento,
-                madre == null ? null : madre.getId(), origen);
+                madre == null ? null : madre.getId(), padreId, origen);
         em.persist(a);
         return a;
     }
@@ -366,17 +469,16 @@ public class AnimalService {
         return new AnimalResumen(a.getId(), a.getEstablecimientoId(), a.getIdentificacion(), a.getNombre(),
                 a.getSexo(), a.getEspecieId(), RazaDto.de(a.getRaza()), cat, cat == null ? null : cat.etiqueta(),
                 edad, RodeoDto.de(rodeo), a.getEstado(), a.getPesoActualKg(), a.getFechaUltimoPeso(),
-                a.getEstadoReproductivo());
+                a.getEstadoReproductivo(), a.enRetiroCarne(hoy) ? a.getRetiroCarneHasta() : null,
+                a.getCondicionCorporal());
     }
 
-    private AnimalDetalle armarDetalle(Animal a) {
+    @Transactional(readOnly = true)
+    public AnimalDetalle armarDetalle(Animal a) {
+        LocalDate hoy = LocalDate.now(ZONA);
         List<EventoAnimal> historial =
                 eventos.findByClienteIdAndAnimalIdOrderByFechaDescRegistradoEnDesc(a.getClienteId(), a.getId());
-        Set<String> anulados = historial.stream()
-                .filter(e -> e.getTipo() == Tipo.ANULACION)
-                .map(e -> e.dato(ProyeccionAnimal.DATO_EVENTO_ANULADO))
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
+        Set<String> anulados = anulados(historial);
 
         List<EventoDto> eventosDto = historial.stream()
                 .map(e -> new EventoDto(e.getId(), e.getFecha(), e.getTipo(), e.getPesoKg(), e.getDatos(),
@@ -387,12 +489,65 @@ public class AnimalService {
                 : rodeos.findByIdAndClienteId(a.getRodeoId(), a.getClienteId()).orElse(null);
         Animal madre = a.getMadreId() == null ? null
                 : animales.findByIdAndClienteId(a.getMadreId(), a.getClienteId()).orElse(null);
-        List<AnimalRef> crias = animales.findByClienteIdAndMadreIdOrderByFechaNacimientoDesc(a.getClienteId(), a.getId())
-                .stream().map(AnimalRef::de).toList();
+        Animal padre = a.getPadreId() == null ? null
+                : animales.findByIdAndClienteId(a.getPadreId(), a.getClienteId()).orElse(null);
+        List<Animal> criasMadre = animales.findByClienteIdAndMadreIdOrderByFechaNacimientoDesc(a.getClienteId(), a.getId());
 
-        return new AnimalDetalle(resumen(a, rodeo, LocalDate.now(ZONA)), a.getFechaNacimiento(), a.getOrigen(),
-                AnimalRef.de(madre), crias, a.getNumeroPartos(), a.getFechaUltimoParto(), a.isDestetado(),
-                a.getFechaBaja(), gdp(eventosDto), a.getQrToken(), eventosDto);
+        // Amamantando: la cría más reciente sigue viva, sin destetar y con menos de 10 meses.
+        Amamantando amamantando = null;
+        if (a.getSexo() == Animal.Sexo.H && !criasMadre.isEmpty()) {
+            Animal ultima = criasMadre.getFirst();
+            if (ultima.getEstado() == Animal.Estado.ACTIVO && !ultima.isDestetado() && ultima.getFechaNacimiento() != null
+                    && Period.between(ultima.getFechaNacimiento(), hoy).toTotalMonths() < 10) {
+                amamantando = new Amamantando(AnimalRef.de(ultima),
+                        (int) java.time.temporal.ChronoUnit.DAYS.between(ultima.getFechaNacimiento(), hoy));
+            }
+        }
+
+        ComoPadre comoPadre = null;
+        if (a.getSexo() == Animal.Sexo.M) {
+            List<Animal> hijos = animales.findByClienteIdAndPadreIdOrderByFechaNacimientoDesc(a.getClienteId(), a.getId());
+            comoPadre = new ComoPadre(
+                    (int) eventos.contarServiciosComoToro(a.getClienteId(), a.getId().toString()),
+                    hijos.size(),
+                    hijos.stream().limit(10).map(AnimalRef::de).toList());
+        }
+
+        Salud salud = new Salud(
+                a.enRetiroCarne(hoy) ? a.getRetiroCarneHasta() : null,
+                a.getRetiroLecheHasta() != null && !hoy.isAfter(a.getRetiroLecheHasta()) ? a.getRetiroLecheHasta() : null,
+                a.getCondicionCorporal(), a.getApetito(), a.getFechaUltimaRevision(),
+                proximasDosis(historial, anulados, hoy));
+
+        return new AnimalDetalle(resumen(a, rodeo, hoy), a.getFechaNacimiento(), a.getOrigen(),
+                AnimalRef.de(madre), AnimalRef.de(padre), criasMadre.stream().map(AnimalRef::de).toList(),
+                a.getNumeroPartos(), a.getFechaUltimoParto(), a.isDestetado(), a.getFechaBaja(), gdp(eventosDto),
+                a.getQrToken(), salud, amamantando, comoPadre, eventosDto);
+    }
+
+    /**
+     * Próxima dosis por producto: manda la aplicación más reciente de cada
+     * producto; si esa trae fecha de próxima dosis, queda pendiente.
+     */
+    static List<ProximaDosis> proximasDosis(List<EventoAnimal> historialDesc, Set<String> anulados, LocalDate hoy) {
+        Map<String, EventoAnimal> ultimaPorProducto = new java.util.LinkedHashMap<>();
+        for (EventoAnimal e : historialDesc) {
+            if (!e.getTipo().aplicaProducto() || anulados.contains(e.getId().toString())) {
+                continue;
+            }
+            String clave = e.dato("productoId") != null ? e.dato("productoId") : e.dato("producto");
+            if (clave != null) {
+                ultimaPorProducto.putIfAbsent(clave, e);
+            }
+        }
+        return ultimaPorProducto.values().stream()
+                .filter(e -> e.dato("proximaDosis") != null)
+                .map(e -> {
+                    LocalDate f = LocalDate.parse(e.dato("proximaDosis"));
+                    return new ProximaDosis(e.dato("producto"), e.getTipo(), f, f.isBefore(hoy));
+                })
+                .sorted(java.util.Comparator.comparing(ProximaDosis::fecha))
+                .toList();
     }
 
     /** Ganancia diaria de peso entre las dos pesadas válidas más recientes. */

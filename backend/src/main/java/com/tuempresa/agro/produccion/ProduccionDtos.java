@@ -67,7 +67,7 @@ public final class ProduccionDtos {
     }
 
     public record AnimalRef(UUID id, String identificacion, String nombre) {
-        static AnimalRef de(Animal a) {
+        public static AnimalRef de(Animal a) {
             return a == null ? null : new AnimalRef(a.getId(), a.getIdentificacion(), a.getNombre());
         }
     }
@@ -87,7 +87,31 @@ public final class ProduccionDtos {
             Animal.Estado estado,
             BigDecimal pesoActualKg,
             Instant fechaUltimoPeso,
-            Animal.EstadoReproductivo estadoReproductivo) {
+            Animal.EstadoReproductivo estadoReproductivo,
+            /** Null si no está en retiro hoy. */
+            LocalDate retiroCarneHasta,
+            BigDecimal condicionCorporal) {
+    }
+
+    /** Próxima dosis pendiente de un producto (la última aplicación manda). */
+    public record ProximaDosis(String producto, EventoAnimal.Tipo tipo, LocalDate fecha, boolean vencida) {
+    }
+
+    public record Salud(
+            LocalDate retiroCarneHasta,
+            LocalDate retiroLecheHasta,
+            BigDecimal condicionCorporal,
+            Animal.Apetito apetito,
+            Instant fechaUltimaRevision,
+            List<ProximaDosis> proximasDosis) {
+    }
+
+    /** Hembra con una cría al pie sin destetar. */
+    public record Amamantando(AnimalRef cria, int dias) {
+    }
+
+    /** Desempeño de un macho como reproductor. */
+    public record ComoPadre(int servicios, int crias, List<AnimalRef> ultimasCrias) {
     }
 
     public record EventoDto(
@@ -106,6 +130,7 @@ public final class ProduccionDtos {
             LocalDate fechaNacimiento,
             Animal.Origen origen,
             AnimalRef madre,
+            AnimalRef padre,
             List<AnimalRef> crias,
             int numeroPartos,
             Instant fechaUltimoParto,
@@ -114,6 +139,11 @@ public final class ProduccionDtos {
             /** Ganancia diaria de peso entre las dos últimas pesadas (kg/día). */
             BigDecimal gdpKgDia,
             UUID qrToken,
+            Salud salud,
+            /** Solo hembras con cría al pie. */
+            Amamantando amamantando,
+            /** Solo machos. */
+            ComoPadre comoPadre,
             List<EventoDto> eventos) {
     }
 

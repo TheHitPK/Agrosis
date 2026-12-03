@@ -31,4 +31,12 @@ public interface AnimalRepository extends JpaRepository<Animal, UUID> {
                                  @Param("identificacion") String identificacion);
 
     List<Animal> findByClienteIdAndMadreIdOrderByFechaNacimientoDesc(UUID clienteId, UUID madreId);
+
+    List<Animal> findByClienteIdAndPadreIdOrderByFechaNacimientoDesc(UUID clienteId, UUID padreId);
+
+    /** Activos del establecimiento, opcionalmente de un rodeo (para aplicaciones masivas). */
+    List<Animal> findByClienteIdAndEstablecimientoIdAndRodeoIdAndEstado(
+            UUID clienteId, UUID establecimientoId, UUID rodeoId, Animal.Estado estado);
+
+    List<Animal> findByClienteIdAndIdIn(UUID clienteId, java.util.Collection<UUID> ids);
 }

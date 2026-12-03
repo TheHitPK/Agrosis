@@ -33,7 +33,17 @@ public class EventoAnimal {
 
     public enum Tipo {
         NACIMIENTO, INGRESO, PESADA, SERVICIO, DIAGNOSTICO_PRENEZ, PARTO, DESTETE,
-        CAMBIO_RODEO, VENTA, MUERTE, OBSERVACION, ANULACION;
+        CAMBIO_RODEO, VENTA, MUERTE, OBSERVACION, ANULACION,
+        // Sanidad (fase 4)
+        VACUNACION, DESPARASITACION, TRATAMIENTO, REVISION;
+
+        /**
+         * Aplicación de un producto: se registra por sanidad.AplicacionSanitariaService,
+         * que toma del catálogo el nombre, los días de retiro y el costo.
+         */
+        public boolean aplicaProducto() {
+            return this == VACUNACION || this == DESPARASITACION || this == TRATAMIENTO;
+        }
 
         /** Eventos que solo aplican a hembras. */
         public boolean soloHembras() {
