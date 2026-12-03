@@ -42,6 +42,9 @@ class ApiClient {
   Future<dynamic> post(String ruta, Map<String, dynamic> cuerpo) =>
       _enviar(() => _http.post(_uri(ruta), headers: _cabeceras(), body: jsonEncode(cuerpo)));
 
+  Future<dynamic> put(String ruta, Map<String, dynamic> cuerpo) =>
+      _enviar(() => _http.put(_uri(ruta), headers: _cabeceras(), body: jsonEncode(cuerpo)));
+
   /// Descarga binaria (fotos). Las imágenes van con el token, por eso no se usa Image.network.
   Future<Uint8List> bytes(String ruta) async {
     final http.Response r;

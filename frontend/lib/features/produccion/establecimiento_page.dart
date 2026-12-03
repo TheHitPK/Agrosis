@@ -5,6 +5,7 @@ import '../../core/sesion.dart';
 import '../../ui/componentes.dart';
 import '../../ui/tema.dart';
 import '../../ui/vidrio.dart';
+import '../economia/rentabilidad_page.dart';
 import '../establecimientos/establecimiento.dart';
 import '../identificacion/foto_animal.dart';
 import '../identificacion/qr_animal.dart';
@@ -116,6 +117,14 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
           icon: const Icon(Icons.health_and_safety_outlined),
           onPressed: _abrirSanidad,
         ),
+        if (widget.sesion.perfil!.rol.gestionaEstablecimientos)
+          IconButton(
+            tooltip: 'Costo y ganancia del hato',
+            icon: const Icon(Icons.payments_outlined),
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => RentabilidadPage(sesion: widget.sesion, establecimiento: widget.establecimiento),
+            )),
+          ),
         IconButton(
           tooltip: 'Índices de peso',
           icon: const Icon(Icons.insights_rounded),

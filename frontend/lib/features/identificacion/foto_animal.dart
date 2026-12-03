@@ -112,42 +112,57 @@ class CabeceraFoto extends StatelessWidget {
     final esquema = Theme.of(context).colorScheme;
     final tiene = animal.fotoId != null;
     if (!tiene && alCambiar == null) return const SizedBox.shrink();
+    // Sin foto: una franja que invita a tomarla (texto y botón uno debajo del otro, sin solaparse).
+    if (!tiene) {
+      return Container(
+        padding: const EdgeInsets.all(AgroEspacio.m),
+        decoration: BoxDecoration(
+          color: esquema.primary.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(AgroEspacio.radioCampo),
+        ),
+        child: Column(
+          children: [
+            Row(children: [
+              Icon(Icons.photo_camera_outlined, size: 32, color: esquema.primary),
+              const SizedBox(width: AgroEspacio.m),
+              Expanded(
+                child: Text(
+                  'Sin foto. Tómala de lado, con el arete visible.',
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: esquema.onSurfaceVariant),
+                ),
+              ),
+            ]),
+            const SizedBox(height: AgroEspacio.s),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton.tonalIcon(
+                style: FilledButton.styleFrom(minimumSize: const Size(48, 44)),
+                onPressed: alCambiar,
+                icon: const Icon(Icons.photo_camera_outlined),
+                label: const Text('Tomar foto'),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     final marco = ClipRRect(
         borderRadius: BorderRadius.circular(AgroEspacio.radioCampo),
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (tiene)
-              GestureDetector(
-                onTap: () => _verCompleta(context),
-                child: LayoutBuilder(
-                  builder: (context, c) => FotoAnimal(
-                    api: api,
-                    animal: animal,
-                    miniatura: false,
-                    tamano: c.maxWidth,
-                    radio: 0,
-                  ),
-                ),
-              )
-            else
-              Container(
-                color: esquema.primary.withValues(alpha: 0.08),
-                alignment: Alignment.center,
-                padding: const EdgeInsets.all(AgroEspacio.l),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.photo_camera_outlined, size: 40, color: esquema.primary),
-                    const SizedBox(height: AgroEspacio.s),
-                    Text(
-                      'Sin foto. Tómala de lado, con el arete visible.',
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: esquema.onSurfaceVariant),
-                    ),
-                  ],
+            GestureDetector(
+              onTap: () => _verCompleta(context),
+              child: LayoutBuilder(
+                builder: (context, c) => FotoAnimal(
+                  api: api,
+                  animal: animal,
+                  miniatura: false,
+                  tamano: c.maxWidth,
+                  radio: 0,
                 ),
               ),
+            ),
             if (alCambiar != null)
               Positioned(
                 right: AgroEspacio.s,
@@ -156,14 +171,13 @@ class CabeceraFoto extends StatelessWidget {
                   style: FilledButton.styleFrom(minimumSize: const Size(48, 44)),
                   onPressed: alCambiar,
                   icon: const Icon(Icons.photo_camera_outlined),
-                  label: Text(tiene ? 'Cambiar foto' : 'Tomar foto'),
+                  label: const Text('Cambiar foto'),
                 ),
               ),
           ],
         ),
       );
-    // Sin foto: una franja baja que invita a tomarla. Con foto: 4:3, sin pasar de 360 px de alto.
-    if (!tiene) return SizedBox(height: 148, child: marco);
+    // Con foto: 4:3, sin pasar de 360 px de alto.
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 360),

@@ -7,6 +7,7 @@ import '../../ui/componentes.dart';
 import '../../ui/graficas.dart';
 import '../../ui/tema.dart';
 import '../../ui/vidrio.dart';
+import '../economia/panel_economia.dart';
 import '../establecimientos/establecimiento.dart';
 import '../identificacion/foto_animal.dart';
 import '../identificacion/qr_animal.dart';
@@ -182,6 +183,16 @@ class _AnimalPageState extends State<AnimalPage> {
                                 alAplicar: puedeEscribir && activo ? _aplicarMedicamento : null,
                                 alRevisar: puedeEscribir && activo ? () => _registrarEvento(TipoEvento.revision) : null,
                               ),
+                              if (widget.sesion.perfil!.rol.gestionaEstablecimientos) ...[
+                                const SizedBox(height: AgroEspacio.m),
+                                // La clave cambia con cada evento (un pesaje cambia el valor): se recalcula.
+                                PanelEconomia(
+                                  key: ValueKey('economia-${d.eventos.length}'),
+                                  api: _api,
+                                  animal: d.animal,
+                                  origen: d.origen,
+                                ),
+                              ],
                               const SizedBox(height: AgroEspacio.m),
                               _CurvaPeso(eventos: d.eventos),
                               const SizedBox(height: AgroEspacio.l),

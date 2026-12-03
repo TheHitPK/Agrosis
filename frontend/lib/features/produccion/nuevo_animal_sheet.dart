@@ -39,6 +39,7 @@ class _FormularioAnimalState extends State<_FormularioAnimal> {
   final _nombre = TextEditingController();
   final _peso = TextEditingController();
   final _partosPrevios = TextEditingController();
+  final _costo = TextEditingController();
 
   Sexo _sexo = Sexo.h;
   Origen _origen = Origen.inventarioInicial;
@@ -76,7 +77,7 @@ class _FormularioAnimalState extends State<_FormularioAnimal> {
 
   @override
   void dispose() {
-    for (final c in [_identificacion, _nombre, _peso, _partosPrevios]) {
+    for (final c in [_identificacion, _nombre, _peso, _partosPrevios, _costo]) {
       c.dispose();
     }
     super.dispose();
@@ -115,6 +116,7 @@ class _FormularioAnimalState extends State<_FormularioAnimal> {
         'pesoKg': ?peso,
         if (_pidePartosPrevios && _partosPrevios.text.trim().isNotEmpty)
           'partosPrevios': int.parse(_partosPrevios.text.trim()),
+        if (_pideCosto && _costo.text.trim().isNotEmpty) 'costoInicialUsd': _numero(_costo.text),
       });
       if (mounted) Navigator.of(context).pop(AnimalDetalle.desdeJson(r as Map<String, dynamic>));
     } on ApiException catch (e) {
@@ -126,6 +128,9 @@ class _FormularioAnimalState extends State<_FormularioAnimal> {
 
   /// Una vaca adulta de inventario o compra ya parió antes: sin este dato saldría como novilla.
   bool get _pidePartosPrevios => _sexo == Sexo.h && _origen != Origen.nacimiento;
+
+  /// Para el costo y la ganancia del animal. Solo quien ve finanzas (ADMIN/GERENTE) lo carga.
+  bool get _pideCosto => widget.puedeCrearRodeos && _origen != Origen.nacimiento;
 
   static double? _numero(String s) => leerNumero(s);
 
@@ -289,6 +294,25 @@ class _FormularioAnimalState extends State<_FormularioAnimal> {
                   ],
                 ],
               ),
+              if (_pideCosto) ...[
+                separador,
+                TextFormField(
+                  controller: _costo,
+                  decoration: InputDecoration(
+                    labelText: _origen == Origen.compra ? 'Precio de compra (opcional)' : 'Valor del animal (opcional)',
+                    helperText: _origen == Origen.compra
+                        ? 'Lo que pagaste por él: es la base de su costo'
+                        : 'Lo que vale hoy: es la base de su costo',
+                    suffixText: 'USD',
+                  ),
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  validator: (v) {
+                    if (v == null || v.trim().isEmpty) return null;
+                    final n = _numero(v);
+                    return (n == null || n < 0 || n > 1000000) ? 'Monto no válido' : null;
+                  },
+                ),
+              ],
               if (_error != null) ...[separador, MensajeError(_error!)],
               const SizedBox(height: AgroEspacio.l),
               BotonPrincipal(texto: 'Guardar', cargando: _enviando, alPresionar: _guardar),
