@@ -28,8 +28,12 @@ public class EstimadorPesoHttp implements EstimadorPesoFoto {
 
     public EstimadorPesoHttp(AgroProperties props) {
         var ia = props.ia();
-        var fabrica = new JdkClientHttpRequestFactory(
-                HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(5)).build());
+        // HTTP/1.1: el cliente de Java intenta subir a HTTP/2 (h2c) y uvicorn rechaza esa
+        // negociación, con lo que el cuerpo de la foto llega vacío.
+        var fabrica = new JdkClientHttpRequestFactory(HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(java.time.Duration.ofSeconds(5))
+                .build());
         fabrica.setReadTimeout(ia.espera());
         this.http = RestClient.builder().baseUrl(ia.url()).requestFactory(fabrica).build();
     }
