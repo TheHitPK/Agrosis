@@ -1,0 +1,12 @@
+# PyTorch para CPU: pip install -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
+torch
+torchvision
+fastapi
+uvicorn[standard]
+python-multipart
+opencv-python-headless
+pillow
+numpy
+# pruebas
+pytest
+httpx
