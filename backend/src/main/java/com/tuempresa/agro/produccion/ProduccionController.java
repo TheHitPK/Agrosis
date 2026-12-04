@@ -38,10 +38,13 @@ public class ProduccionController {
     private final IndicadoresPesoService indicadores;
 
     private final IdentificacionAnimalService identificacion;
+    private final PesoFotoService pesoFoto;
 
     public ProduccionController(AnimalService animales, CatalogoProduccionService catalogo,
-                                IndicadoresPesoService indicadores, IdentificacionAnimalService identificacion) {
+                                IndicadoresPesoService indicadores, IdentificacionAnimalService identificacion,
+                                PesoFotoService pesoFoto) {
         this.identificacion = identificacion;
+        this.pesoFoto = pesoFoto;
         this.animales = animales;
         this.catalogo = catalogo;
         this.indicadores = indicadores;
@@ -103,6 +106,16 @@ public class ProduccionController {
     public AnimalDetalle cambiarFoto(@PathVariable UUID animalId, @RequestParam("foto") MultipartFile foto)
             throws IOException {
         return identificacion.cambiarFoto(animalId, foto.getBytes());
+    }
+
+    /**
+     * Peso estimado con una foto de lado y la tarjeta de referencia. No registra
+     * el pesaje: la app lo confirma con un evento PESADA con {@code datos.estimacionId}.
+     */
+    @PostMapping(path = "/animales/{animalId}/peso-foto", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public PesoFotoService.EstimacionDto pesoPorFoto(@PathVariable UUID animalId,
+                                                    @RequestParam("foto") MultipartFile foto) throws IOException {
+        return pesoFoto.estimar(animalId, foto.getBytes(), foto.getOriginalFilename());
     }
 
     /** Lector de QR: token del arete → ficha. */

@@ -10,6 +10,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+
+import com.tuempresa.agro.ia.EstimadorPesoFoto;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -28,7 +36,31 @@ import org.testcontainers.utility.DockerImageName;
  * <p>La app se conecta como agro_app (sin BYPASSRLS); Flyway como superusuario.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Import(IntegracionBase.IaFalsa.class)
 public abstract class IntegracionBase {
+
+    /**
+     * Lo que responde el servicio de IA falso en la próxima foto. Null = la foto
+     * "no sirve" (422). Lo fijan los tests que lo usan.
+     */
+    protected static volatile EstimadorPesoFoto.MedicionFoto medicionIa;
+
+    /** Reemplaza al servicio de IA real (Python) en todos los tests: mismo contexto para todas las clases. */
+    @TestConfiguration
+    static class IaFalsa {
+        @Bean
+        @Primary
+        EstimadorPesoFoto estimadorPesoFalso() {
+            return (foto, nombre) -> {
+                var m = medicionIa;
+                if (m == null) {
+                    throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT,
+                            "No se encontró la tarjeta de referencia.");
+                }
+                return m;
+            };
+        }
+    }
 
     static final PostgreSQLContainer DB = new PostgreSQLContainer(
             DockerImageName.parse("timescale/timescaledb-ha:pg17").asCompatibleSubstituteFor("postgres"))

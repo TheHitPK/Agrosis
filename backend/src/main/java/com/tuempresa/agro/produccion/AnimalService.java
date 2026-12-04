@@ -60,7 +60,14 @@ public class AnimalService {
             ProyeccionAnimal.DATO_RETIRO_CARNE, ProyeccionAnimal.DATO_RETIRO_LECHE,
             "proximaDosis", "aplicadoPor", "diagnostico", "costoUsd", "loteAplicacion");
 
+    /** Cómo se obtuvo el peso de una PESADA (sin dato = báscula). */
+    public static final String DATO_METODO = "metodo";
+    public static final String METODO_BASCULA = "BASCULA";
+    public static final String METODO_FOTO = "FOTO";
+
     private static final Map<Tipo, Set<String>> DATOS_PERMITIDOS = Map.ofEntries(
+            // pesoMinKg/pesoMaxKg no vienen del cliente: se copian de la estimación.
+            Map.entry(Tipo.PESADA, Set.of(DATO_METODO, "estimacionId")),
             Map.entry(Tipo.SERVICIO, Set.of("tipoServicio", "toro", ProyeccionAnimal.DATO_TORO)),
             Map.entry(Tipo.VACUNACION, DATOS_APLICACION),
             Map.entry(Tipo.DESPARASITACION, DATOS_APLICACION),
@@ -289,6 +296,7 @@ public class AnimalService {
                 if (r.pesoKg() == null) {
                     throw invalido("Indica el peso en kg");
                 }
+                validarMetodoPeso(a, datos);
             }
             case DIAGNOSTICO_PRENEZ -> {
                 Object res = datos.get(ProyeccionAnimal.DATO_RESULTADO);
@@ -337,6 +345,31 @@ public class AnimalService {
         if (tipo != Tipo.PARTO && r.cria() != null) {
             throw invalido("Solo el parto puede registrar una cría");
         }
+    }
+
+    /**
+     * Pesada por foto: debe traer la estimación (del mismo animal) y se le copia
+     * el rango, para que el historial muestre que es un peso aproximado.
+     */
+    private void validarMetodoPeso(Animal a, Map<String, Object> datos) {
+        Object metodo = datos.get(DATO_METODO);
+        if (metodo != null && !METODO_BASCULA.equals(metodo) && !METODO_FOTO.equals(metodo)) {
+            throw invalido("Método de pesaje: BASCULA o FOTO");
+        }
+        Object estimacionId = datos.get("estimacionId");
+        if (estimacionId == null) {
+            if (METODO_FOTO.equals(metodo)) {
+                throw invalido("Un peso por foto necesita la estimación de la que sale");
+            }
+            return;
+        }
+        EstimacionPeso e = em.find(EstimacionPeso.class, uuid(estimacionId.toString()));
+        if (e == null || !e.getClienteId().equals(a.getClienteId()) || !e.getAnimalId().equals(a.getId())) {
+            throw invalido("La estimación por foto no es de este animal");
+        }
+        datos.put(DATO_METODO, METODO_FOTO);
+        datos.put("pesoMinKg", e.getPesoMinKg());
+        datos.put("pesoMaxKg", e.getPesoMaxKg());
     }
 
     private Animal registrarCria(Animal madre, CriaRequest c, Instant fecha, UsuarioActual u) {

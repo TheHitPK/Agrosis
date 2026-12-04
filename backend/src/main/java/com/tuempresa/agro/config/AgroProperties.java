@@ -6,7 +6,11 @@ import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @ConfigurationProperties(prefix = "agro")
-public record AgroProperties(Jwt jwt, Cors cors, Archivos archivos, Qr qr) {
+public record AgroProperties(Jwt jwt, Cors cors, Archivos archivos, Qr qr, Ia ia) {
+
+    /** Servicio de IA (Python): dirección interna y tiempo máximo de respuesta. */
+    public record Ia(String url, Duration espera) {
+    }
 
     public record Jwt(String secreto, Duration expiracion, String emisor) {
     }

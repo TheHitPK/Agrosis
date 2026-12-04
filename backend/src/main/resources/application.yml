@@ -49,6 +49,10 @@ agro:
   qr:
     # Dirección pública de la app web; el QR del arete apunta a <urlBase>/#/a/<qrToken>.
     url-base: ${AGRO_QR_URL_BASE:http://localhost:5600}
+  ia:
+    # Servicio de IA (carpeta ia/, FastAPI). Solo en la red interna.
+    url: ${AGRO_IA_URL:http://localhost:8001}
+    espera: 60s
 
 management:
   endpoints:
