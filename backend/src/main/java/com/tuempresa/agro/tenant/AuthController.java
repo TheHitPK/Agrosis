@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.tuempresa.agro.tenant.AuthDtos.CambioClaveRequest;
 import com.tuempresa.agro.tenant.AuthDtos.LoginRequest;
 import com.tuempresa.agro.tenant.AuthDtos.Perfil;
 import com.tuempresa.agro.tenant.AuthDtos.RegistroRequest;
@@ -38,6 +39,11 @@ public class AuthController {
     @ResponseStatus(HttpStatus.CREATED)
     public Sesion registro(@Valid @RequestBody RegistroRequest req) {
         return auth.registrar(req);
+    }
+
+    @PostMapping("/clave")
+    public Sesion cambiarClave(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody CambioClaveRequest req) {
+        return auth.cambiarClave(UUID.fromString(jwt.getSubject()), req);
     }
 
     @GetMapping("/yo")

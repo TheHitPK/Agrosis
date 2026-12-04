@@ -29,7 +29,13 @@ public final class AuthDtos {
             @NotBlank @Size(min = 8, max = 72, message = "La contraseña debe tener entre 8 y 72 caracteres") String password) {
     }
 
-    public record UsuarioInfo(UUID id, String nombre, String email, Usuario.Rol rol) {
+    /** {@code debeCambiarClave}: entró con una clave temporal; la app le pide una nueva antes de seguir. */
+    public record UsuarioInfo(UUID id, String nombre, String email, Usuario.Rol rol, boolean debeCambiarClave) {
+    }
+
+    public record CambioClaveRequest(
+            @NotBlank String actual,
+            @NotBlank @Size(min = 8, max = 72, message = "La contraseña debe tener entre 8 y 72 caracteres") String nueva) {
     }
 
     public record ClienteInfo(UUID id, String nombre) {

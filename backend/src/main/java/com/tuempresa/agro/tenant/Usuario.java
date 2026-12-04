@@ -54,6 +54,13 @@ public class Usuario {
     @Column(nullable = false)
     private boolean activo = true;
 
+    /** Va en el JWT (claim "ver"); al subirla, los tokens emitidos antes dejan de valer. */
+    @Column(name = "version_sesion", nullable = false)
+    private int versionSesion;
+
+    @Column(name = "debe_cambiar_clave", nullable = false)
+    private boolean debeCambiarClave;
+
     @Column(name = "creado_en", nullable = false, insertable = false, updatable = false)
     private OffsetDateTime creadoEn;
 
@@ -74,4 +81,34 @@ public class Usuario {
     public String getNombre() { return nombre; }
     public Rol getRol() { return rol; }
     public boolean isActivo() { return activo; }
+    public int getVersionSesion() { return versionSesion; }
+    public boolean isDebeCambiarClave() { return debeCambiarClave; }
+    public OffsetDateTime getCreadoEn() { return creadoEn; }
+    public String getPasswordHash() { return passwordHash; }
+
+    /** Cambia el rol; las sesiones abiertas tienen el rol viejo en el token, así que se cierran. */
+    public void cambiarRol(Rol nuevo) {
+        if (nuevo != rol) {
+            rol = nuevo;
+            versionSesion++;
+        }
+    }
+
+    public void cambiarActivo(boolean nuevo) {
+        if (nuevo != activo) {
+            activo = nuevo;
+            versionSesion++;
+        }
+    }
+
+    /** Nueva clave: cierra las demás sesiones. {@code temporal} = clave dada por el administrador. */
+    public void cambiarClave(String hash, boolean temporal) {
+        passwordHash = hash;
+        debeCambiarClave = temporal;
+        versionSesion++;
+    }
+
+    public void marcarClaveTemporal() {
+        debeCambiarClave = true;
+    }
 }

@@ -14,7 +14,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.tuempresa.agro.config.SesionesVigentes;
 import com.tuempresa.agro.config.TenantContext;
+import com.tuempresa.agro.tenant.AuthDtos.CambioClaveRequest;
 import com.tuempresa.agro.tenant.AuthDtos.ClienteInfo;
 import com.tuempresa.agro.tenant.AuthDtos.LoginRequest;
 import com.tuempresa.agro.tenant.AuthDtos.Perfil;
@@ -27,7 +29,8 @@ public class AuthService {
 
     /** Fila devuelta por la función SECURITY DEFINER auth_buscar_usuario(email). */
     record Credencial(UUID id, UUID clienteId, String clienteNombre, String email, String nombre,
-                      String rol, String passwordHash, boolean activo) {
+                      String rol, String passwordHash, boolean activo, int versionSesion,
+                      boolean debeCambiarClave) {
     }
 
     private final JdbcClient jdbc;
@@ -37,11 +40,14 @@ public class AuthService {
     private final PasswordEncoder encoder;
     private final TokenService tokens;
     private final TransactionTemplate tx;
+    private final SesionesVigentes sesiones;
     /** Para igualar el tiempo de respuesta cuando el email no existe. */
     private final String hashFicticio;
 
     public AuthService(JdbcClient jdbc, EntityManager em, UsuarioRepository usuarios, ClienteRepository clientes,
-                       PasswordEncoder encoder, TokenService tokens, PlatformTransactionManager txManager) {
+                       PasswordEncoder encoder, TokenService tokens, PlatformTransactionManager txManager,
+                       SesionesVigentes sesiones) {
+        this.sesiones = sesiones;
         this.jdbc = jdbc;
         this.em = em;
         this.usuarios = usuarios;
@@ -60,8 +66,8 @@ public class AuthService {
         }
         Credencial c = cred.get();
         Usuario.Rol rol = Usuario.Rol.valueOf(c.rol());
-        return sesion(c.id(), c.clienteId(), rol,
-                new UsuarioInfo(c.id(), c.nombre(), c.email(), rol),
+        return sesion(c.id(), c.clienteId(), rol, c.versionSesion(),
+                new UsuarioInfo(c.id(), c.nombre(), c.email(), rol, c.debeCambiarClave()),
                 new ClienteInfo(c.clienteId(), c.clienteNombre()));
     }
 
@@ -79,8 +85,8 @@ public class AuthService {
                     encoder.encode(req.password()), Usuario.Rol.ADMIN));
         }));
 
-        return sesion(admin.getId(), clienteId, admin.getRol(),
-                new UsuarioInfo(admin.getId(), admin.getNombre(), admin.getEmail(), admin.getRol()),
+        return sesion(admin.getId(), clienteId, admin.getRol(), admin.getVersionSesion(),
+                info(admin),
                 new ClienteInfo(clienteId, req.nombreCliente().trim()));
     }
 
@@ -91,8 +97,41 @@ public class AuthService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
         Cliente c = clientes.findById(clienteId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
-        return new Perfil(new UsuarioInfo(u.getId(), u.getNombre(), u.getEmail(), u.getRol()),
-                new ClienteInfo(c.getId(), c.getNombre()));
+        return new Perfil(info(u), new ClienteInfo(c.getId(), c.getNombre()));
+    }
+
+    /**
+     * El usuario cambia su propia clave. Las demás sesiones (otros teléfonos) se cierran;
+     * esta sigue con el token nuevo que se devuelve.
+     */
+    public Sesion cambiarClave(UUID usuarioId, CambioClaveRequest req) {
+        UUID clienteId = TenantContext.clienteRequerido();
+        if (req.nueva().equals(req.actual())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La contraseña nueva debe ser distinta de la actual");
+        }
+        Sesion s = tx.execute(status -> {
+            Usuario u = usuarios.findByIdAndClienteId(usuarioId, clienteId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+            if (!encoder.matches(req.actual(), u.getPasswordHash())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La contraseña actual no es correcta");
+            }
+            u.cambiarClave(encoder.encode(req.nueva()), false);
+            usuarios.flush();
+            Cliente c = clientes.findById(clienteId).orElseThrow();
+            return sesion(u.getId(), clienteId, u.getRol(), u.getVersionSesion(), info(u),
+                    new ClienteInfo(clienteId, c.getNombre()));
+        });
+        sesiones.olvidar(usuarioId);
+        return s;
+    }
+
+    static UsuarioInfo info(Usuario u) {
+        return new UsuarioInfo(u.getId(), u.getNombre(), u.getEmail(), u.getRol(), u.isDebeCambiarClave());
+    }
+
+    /** ¿Hay una cuenta con ese email en cualquier cliente? (el email es único global). */
+    boolean emailRegistrado(String email) {
+        return buscarCredencial(email).isPresent();
     }
 
     private Optional<Credencial> buscarCredencial(String email) {
@@ -102,8 +141,8 @@ public class AuthService {
                 .optional();
     }
 
-    private Sesion sesion(UUID usuarioId, UUID clienteId, Usuario.Rol rol, UsuarioInfo u, ClienteInfo c) {
-        TokenService.TokenEmitido t = tokens.emitir(usuarioId, clienteId, rol);
+    private Sesion sesion(UUID usuarioId, UUID clienteId, Usuario.Rol rol, int version, UsuarioInfo u, ClienteInfo c) {
+        TokenService.TokenEmitido t = tokens.emitir(usuarioId, clienteId, rol, version);
         return new Sesion(t.valor(), t.expiraEn(), u, c);
     }
 }

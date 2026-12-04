@@ -28,7 +28,7 @@ public class TokenService {
         this.cfg = props.jwt();
     }
 
-    public TokenEmitido emitir(UUID usuarioId, UUID clienteId, Usuario.Rol rol) {
+    public TokenEmitido emitir(UUID usuarioId, UUID clienteId, Usuario.Rol rol, int versionSesion) {
         Instant ahora = Instant.now();
         Instant expira = ahora.plus(cfg.expiracion());
         JwtClaimsSet claims = JwtClaimsSet.builder()
@@ -38,6 +38,7 @@ public class TokenService {
                 .subject(usuarioId.toString())
                 .claim(TenantContext.CLAIM_CLIENTE, clienteId.toString())
                 .claim(SecurityConfig.CLAIM_ROL, rol.name())
+                .claim(SecurityConfig.CLAIM_VERSION, versionSesion)
                 .build();
         JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
         String valor = encoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
