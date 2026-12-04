@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/api.dart';
+import '../../core/offline.dart';
 import '../../core/sesion.dart';
 import '../../core/uuid.dart';
 import '../../ui/componentes.dart';
@@ -10,6 +11,7 @@ import '../../ui/vidrio.dart';
 import '../economia/panel_economia.dart';
 import '../establecimientos/establecimiento.dart';
 import '../identificacion/foto_animal.dart';
+import '../offline/barra_sincronizacion.dart';
 import '../identificacion/qr_animal.dart';
 import '../peso_foto/estimar_peso_page.dart';
 import '../sanidad/aplicacion_sheet.dart';
@@ -33,16 +35,34 @@ class _AnimalPageState extends State<AnimalPage> {
   String? _error;
 
   ApiClient get _api => widget.sesion.api;
+  Offline get _offline => widget.sesion.offline;
+  int _enCola = 0;
 
   @override
   void initState() {
     super.initState();
+    _enCola = _offline.deAnimal(widget.animalId).length;
+    _offline.addListener(_alCambiarCola);
     _cargar();
+  }
+
+  @override
+  void dispose() {
+    _offline.removeListener(_alCambiarCola);
+    super.dispose();
+  }
+
+  /// Cuando se envía algo de este animal que estaba en cola, la ficha se recalcula en el servidor.
+  void _alCambiarCola() {
+    final ahora = _offline.deAnimal(widget.animalId).length;
+    final seEnvio = ahora < _enCola;
+    setState(() => _enCola = ahora);
+    if (seEnvio) _cargar();
   }
 
   Future<void> _cargar() async {
     try {
-      final j = await _api.get('/api/animales/${widget.animalId}') as Map<String, dynamic>;
+      final j = await _api.leer('/api/animales/${widget.animalId}') as Map<String, dynamic>;
       if (mounted) {
         setState(() {
           _detalle = AnimalDetalle.desdeJson(j);
@@ -97,12 +117,18 @@ class _AnimalPageState extends State<AnimalPage> {
     motivo.dispose();
     if (ok != true || !mounted) return;
     try {
-      final j = await _api.post('/api/animales/${widget.animalId}/eventos', {
+      final r = await _api.enviarConCola('/api/animales/${widget.animalId}/eventos', {
         'id': uuidV4(),
         'tipo': 'ANULACION',
         'datos': {'eventoId': e.id, if (texto.isNotEmpty) 'motivo': texto},
-      }) as Map<String, dynamic>;
-      if (mounted) setState(() => _detalle = AnimalDetalle.desdeJson(j));
+      }, descripcion: 'Anulación · ${_detalle?.animal.identificacion ?? ''}', animalId: widget.animalId);
+      if (!mounted) return;
+      switch (r) {
+        case Enviado(:final respuesta):
+          setState(() => _detalle = AnimalDetalle.desdeJson(respuesta as Map<String, dynamic>));
+        case EnCola():
+          avisarEnCola(context);
+      }
     } on ApiException catch (err) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err.mensaje)));
     }
@@ -218,6 +244,11 @@ class _AnimalPageState extends State<AnimalPage> {
                               const SizedBox(height: AgroEspacio.l),
                               Text('Historial', style: Theme.of(context).textTheme.titleMedium),
                               const SizedBox(height: AgroEspacio.s),
+                              for (final p in _offline.deAnimal(widget.animalId))
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: AgroEspacio.s),
+                                  child: _FilaPendiente(p),
+                                ),
                               for (final e in d.eventos)
                                 Padding(
                                   padding: const EdgeInsets.only(bottom: AgroEspacio.s),
@@ -363,6 +394,43 @@ class _Dato extends StatelessWidget {
       ],
     );
     return alTocar == null ? contenido : InkWell(onTap: alTocar, child: contenido);
+  }
+}
+
+/// Registro hecho sin señal que todavía no llegó al servidor (no cuenta en peso ni estado).
+class _FilaPendiente extends StatelessWidget {
+  const _FilaPendiente(this.p);
+
+  final Pendiente p;
+
+  @override
+  Widget build(BuildContext context) {
+    final esquema = Theme.of(context).colorScheme;
+    final t = Theme.of(context).textTheme;
+    return FilaTranslucida(
+      child: Padding(
+        padding: const EdgeInsets.all(AgroEspacio.m),
+        child: Row(
+          children: [
+            Icon(p.rechazado ? Icons.error_outline : Icons.cloud_upload_outlined,
+                color: p.rechazado ? esquema.error : esquema.onSurfaceVariant),
+            const SizedBox(width: AgroEspacio.m),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(p.descripcion, style: t.bodyMedium),
+                  Text(
+                    p.rechazado ? 'No aceptado: ${p.error}' : 'Guardado en el teléfono · se enviará al volver la señal',
+                    style: t.bodySmall?.copyWith(color: p.rechazado ? esquema.error : esquema.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

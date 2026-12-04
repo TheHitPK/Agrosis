@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:agro_app/core/api.dart';
+import 'package:agro_app/core/offline.dart';
 import 'package:agro_app/core/sesion.dart';
 import 'package:agro_app/features/usuarios/usuarios_page.dart';
 import 'package:agro_app/main.dart';
@@ -90,7 +91,7 @@ void main() {
         return http.Response('no', 404);
       }),
     );
-    final sesion = Sesion(api, almacen: _AlmacenFalso())
+    final sesion = Sesion(api, almacen: _AlmacenFalso(), local: AlmacenMemoria())
       ..perfil = const Perfil(
         usuarioId: 'u1', nombre: 'Titular', email: 'yo@x.ve', rol: Rol.admin, clienteId: 'c1', clienteNombre: 'Hato',
       );
@@ -134,7 +135,7 @@ void main() {
       }),
     );
     final almacen = _AlmacenFalso();
-    final sesion = Sesion(api, almacen: almacen);
+    final sesion = Sesion(api, almacen: almacen, local: AlmacenMemoria());
     await sesion.iniciar('juan@x.ve', 'Ab3dEf7hJk');
 
     await tester.binding.setSurfaceSize(const Size(500, 1200));

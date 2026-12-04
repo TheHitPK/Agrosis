@@ -5,6 +5,7 @@ import 'core/api.dart';
 import 'core/sesion.dart';
 import 'features/auth/login_page.dart';
 import 'features/identificacion/qr_animal.dart';
+import 'features/offline/barra_sincronizacion.dart';
 import 'features/shell_page.dart';
 import 'features/usuarios/cambiar_clave_page.dart';
 import 'ui/fondo_hierbas.dart';
@@ -24,9 +25,13 @@ class AgroApp extends StatelessWidget {
 
   final Sesion sesion;
 
+  /// La franja de sincronización está fuera del Navigator y lo usa para abrir la cola.
+  static final navegador = GlobalKey<NavigatorState>();
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: navegador,
       title: 'Agrosis',
       debugShowCheckedModeBanner: false,
       theme: agroTema(Brightness.light),
@@ -35,6 +40,13 @@ class AgroApp extends StatelessWidget {
       locale: const Locale('es', 'VE'),
       supportedLocales: const [Locale('es', 'VE'), Locale('es')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      // Franja de sincronización común a todas las pantallas (fuera del Navigator).
+      builder: (context, child) => Column(
+        children: [
+          Expanded(child: child!),
+          BarraSincronizacion(offline: sesion.offline, navegador: navegador),
+        ],
+      ),
       // La ruta inicial puede ser /a/<token> (QR): siempre se arranca en la raíz y el shell abre la ficha.
       onGenerateInitialRoutes: (_) => [MaterialPageRoute<void>(builder: (_) => _raiz())],
       onGenerateRoute: (_) => MaterialPageRoute<void>(builder: (_) => _raiz()),

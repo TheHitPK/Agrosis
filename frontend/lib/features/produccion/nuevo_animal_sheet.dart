@@ -64,7 +64,7 @@ class _FormularioAnimalState extends State<_FormularioAnimal> {
 
   Future<void> _cargarCatalogos() async {
     try {
-      final r = await Future.wait([widget.api.get('/api/razas?especieId=1'), widget.api.get('$_ruta/rodeos')]);
+      final r = await Future.wait([widget.api.leer('/api/razas?especieId=1'), widget.api.leer('$_ruta/rodeos')]);
       if (!mounted) return;
       setState(() {
         _razas = [for (final x in r[0] as List<dynamic>) Raza.desdeJson(x as Map<String, dynamic>)];

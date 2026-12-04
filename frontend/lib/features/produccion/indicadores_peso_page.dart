@@ -82,7 +82,7 @@ class _IndicadoresPesoPageState extends State<IndicadoresPesoPage> {
 
   Future<void> _cargarRodeos() async {
     try {
-      final r = await widget.sesion.api.get('$_ruta/rodeos') as List<dynamic>;
+      final r = await widget.sesion.api.leer('$_ruta/rodeos') as List<dynamic>;
       if (mounted) setState(() => _rodeos = [for (final x in r) Rodeo.desdeJson(x as Map<String, dynamic>)]);
     } on ApiException {
       // El filtro por rodeo es opcional: sin él la pantalla sigue funcionando.

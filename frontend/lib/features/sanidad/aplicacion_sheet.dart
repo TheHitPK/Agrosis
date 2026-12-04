@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../core/api.dart';
+import '../../core/offline.dart';
+import '../offline/barra_sincronizacion.dart';
 import '../../core/uuid.dart';
 import '../../ui/componentes.dart';
 import '../../ui/tema.dart';
@@ -93,8 +95,8 @@ class _FormularioAplicacionState extends State<_FormularioAplicacion> {
   Future<void> _cargar() async {
     try {
       final r = await Future.wait([
-        widget.api.get('/api/sanidad/productos'),
-        if (_masiva) widget.api.get('/api/establecimientos/${widget.establecimientoId}/rodeos'),
+        widget.api.leer('/api/sanidad/productos'),
+        if (_masiva) widget.api.leer('/api/establecimientos/${widget.establecimientoId}/rodeos'),
       ]);
       if (!mounted) return;
       setState(() {
@@ -146,7 +148,15 @@ class _FormularioAplicacionState extends State<_FormularioAplicacion> {
     setState(() => _enviando = true);
     try {
       String? texto(TextEditingController c) => c.text.trim().isEmpty ? null : c.text.trim();
-      final r = await widget.api.post('/api/establecimientos/${widget.establecimientoId}/sanidad/aplicaciones', {
+      final destino = !_masiva
+          ? widget.animal!.identificacion
+          : _destino == _Destino.rodeo
+              ? 'rodeo ${_rodeos.where((x) => x.id == _rodeoId).firstOrNull?.nombre ?? ''}'
+              : 'todos los animales';
+      final envio = await widget.api.enviarConCola(
+          '/api/establecimientos/${widget.establecimientoId}/sanidad/aplicaciones',
+          descripcion: '${_tipo.etiqueta} · ${_producto!.nombre} · $destino',
+          animalId: _masiva ? null : widget.animal!.id, {
         'loteId': _lote,
         'tipo': _tipo.codigo,
         'productoId': _producto!.id,
@@ -160,8 +170,14 @@ class _FormularioAplicacionState extends State<_FormularioAplicacion> {
         if (_tipo == TipoEvento.tratamiento) 'diagnostico': ?texto(_diagnostico),
         'aplicadoPor': ?texto(_aplicadoPor),
         'observacion': ?texto(_observacion),
-      }) as Map<String, dynamic>;
+      });
       if (!mounted) return;
+      if (envio is EnCola) {
+        avisarEnCola(context);
+        Navigator.of(context).pop();
+        return;
+      }
+      final r = (envio as Enviado).respuesta as Map<String, dynamic>;
       Navigator.of(context).pop(ResultadoAplicacion(
         r['aplicados'] as int,
         r['repetidos'] as int,

@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import 'offline.dart';
+
 /// URL del backend. Sobrescribible con `--dart-define=API_URL=https://...`.
 /// En el emulador Android, `localhost` del host es 10.0.2.2.
 String urlApiPorDefecto() {
@@ -36,6 +38,21 @@ class ApiClient {
 
   /// Se invoca cuando el servidor responde 401 con un token puesto (sesión vencida).
   VoidCallback? alExpirarSesion;
+
+  /// Copia local y cola sin conexión (la fija [Offline]).
+  Offline? offline;
+
+  /// GET que, sin señal, devuelve la última copia guardada (si hay [offline]).
+  Future<dynamic> leer(String ruta) => offline?.leer(ruta) ?? get(ruta);
+
+  /// POST que, sin señal, queda en la cola del teléfono. Solo para registros
+  /// idempotentes (el cuerpo lleva `id` o `loteId`).
+  Future<Envio> enviarConCola(String ruta, Map<String, dynamic> cuerpo,
+      {required String descripcion, String? animalId}) async {
+    final o = offline;
+    if (o == null) return Enviado(await post(ruta, cuerpo));
+    return o.enviar(ruta, cuerpo, descripcion: descripcion, animalId: animalId);
+  }
 
   Future<dynamic> get(String ruta) => _enviar(() => _http.get(_uri(ruta), headers: _cabeceras()));
 
@@ -85,10 +102,13 @@ class ApiClient {
     try {
       r = await peticion().timeout(espera);
     } on TimeoutException {
+      offline?.registrarConexion(ok: false);
       throw ApiException(0, 'El servidor tardó demasiado en responder. Intenta de nuevo.');
     } catch (_) {
+      offline?.registrarConexion(ok: false);
       throw ApiException(0, 'No se pudo conectar con el servidor. Revisa tu conexión.');
     }
+    offline?.registrarConexion(ok: true);
 
     final cuerpo = r.bodyBytes.isEmpty ? null : jsonDecode(utf8.decode(r.bodyBytes));
     if (r.statusCode >= 200 && r.statusCode < 300) return cuerpo;

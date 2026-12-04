@@ -36,7 +36,7 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
   String get _ruta => '/api/establecimientos/${widget.establecimiento.id}';
 
   Future<List<Animal>> _cargar() async {
-    final datos = await widget.sesion.api.get('$_ruta/animales?incluirBajas=$_incluirBajas') as List<dynamic>;
+    final datos = await widget.sesion.api.leer('$_ruta/animales?incluirBajas=$_incluirBajas') as List<dynamic>;
     return datos.map((a) => Animal.desdeJson(a as Map<String, dynamic>)).toList();
   }
 

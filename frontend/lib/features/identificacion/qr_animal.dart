@@ -31,9 +31,9 @@ Future<void> abrirAnimalPorQr(BuildContext context, Sesion sesion, String token,
   final nav = Navigator.of(context);
   final mensajes = ScaffoldMessenger.of(context);
   try {
-    final j = await sesion.api.get('/api/animales/qr/$token') as Map<String, dynamic>;
+    final j = await sesion.api.leer('/api/animales/qr/$token') as Map<String, dynamic>;
     final detalle = AnimalDetalle.desdeJson(j);
-    final fincas = await sesion.api.get('/api/establecimientos') as List<dynamic>;
+    final fincas = await sesion.api.leer('/api/establecimientos') as List<dynamic>;
     final finca = fincas
         .map((f) => Establecimiento.desdeJson(f as Map<String, dynamic>))
         .firstWhere((f) => f.id == detalle.animal.establecimientoId);

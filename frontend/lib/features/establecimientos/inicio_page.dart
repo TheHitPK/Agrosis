@@ -27,7 +27,7 @@ class _InicioPageState extends State<InicioPage> {
   late Future<List<Establecimiento>> _carga = _cargar();
 
   Future<List<Establecimiento>> _cargar() async {
-    final datos = await widget.sesion.api.get('/api/establecimientos') as List<dynamic>;
+    final datos = await widget.sesion.api.leer('/api/establecimientos') as List<dynamic>;
     return datos.map((e) => Establecimiento.desdeJson(e as Map<String, dynamic>)).toList();
   }
 

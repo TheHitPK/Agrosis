@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../../core/api.dart';
+import '../../core/offline.dart';
 import '../../core/uuid.dart';
 import '../../ui/componentes.dart';
 import '../../ui/tema.dart';
+import '../offline/barra_sincronizacion.dart';
 import 'modelos.dart';
 
 /// Registro de un evento sobre un animal. Devuelve la ficha recalculada o null.
@@ -112,7 +114,7 @@ class _FormularioEventoState extends State<_FormularioEvento> {
 
   Future<void> _cargarToros() async {
     try {
-      final r = await widget.api.get('/api/establecimientos/${widget.establecimientoId}/animales') as List<dynamic>;
+      final r = await widget.api.leer('/api/establecimientos/${widget.establecimientoId}/animales') as List<dynamic>;
       if (!mounted) return;
       setState(() => _toros = [
             for (final x in r)
@@ -125,7 +127,7 @@ class _FormularioEventoState extends State<_FormularioEvento> {
 
   Future<void> _cargarRodeos() async {
     try {
-      final r = await widget.api.get('/api/establecimientos/${widget.establecimientoId}/rodeos') as List<dynamic>;
+      final r = await widget.api.leer('/api/establecimientos/${widget.establecimientoId}/rodeos') as List<dynamic>;
       if (mounted) setState(() => _rodeos = [for (final x in r) Rodeo.desdeJson(x as Map<String, dynamic>)]);
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.mensaje);
@@ -181,7 +183,13 @@ class _FormularioEventoState extends State<_FormularioEvento> {
 
     setState(() => _enviando = true);
     try {
-      final r = await widget.api.post('/api/animales/${_animal.id}/eventos', {
+      final peso = _num(_peso.text);
+      final r = await widget.api.enviarConCola('/api/animales/${_animal.id}/eventos', animalId: _animal.id,
+          descripcion: [
+            _tipo.etiqueta,
+            _animal.identificacion,
+            if (peso != null) '${formatearNumero(peso)} kg',
+          ].join(' · '), {
         'id': _idEvento,
         'tipo': _tipo.codigo,
         'fecha': instanteIso(_fecha),
@@ -195,7 +203,14 @@ class _FormularioEventoState extends State<_FormularioEvento> {
             'pesoKg': ?_num(_criaPeso.text),
           },
       });
-      if (mounted) Navigator.of(context).pop(AnimalDetalle.desdeJson(r as Map<String, dynamic>));
+      if (!mounted) return;
+      switch (r) {
+        case Enviado(:final respuesta):
+          Navigator.of(context).pop(AnimalDetalle.desdeJson(respuesta as Map<String, dynamic>));
+        case EnCola():
+          avisarEnCola(context);
+          Navigator.of(context).pop();
+      }
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.mensaje);
     } finally {

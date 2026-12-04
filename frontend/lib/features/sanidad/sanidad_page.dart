@@ -38,8 +38,8 @@ class _SanidadPageState extends State<SanidadPage> {
   Future<void> _cargar() async {
     try {
       final r = await Future.wait([
-        _api.get('/api/establecimientos/${widget.establecimiento.id}/sanidad/agenda?dias=30'),
-        _api.get('/api/sanidad/productos'),
+        _api.leer('/api/establecimientos/${widget.establecimiento.id}/sanidad/agenda?dias=30'),
+        _api.leer('/api/sanidad/productos'),
       ]);
       if (!mounted) return;
       setState(() {
