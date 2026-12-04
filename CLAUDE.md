@@ -91,7 +91,18 @@ Las fases 1–3 están hechas. La fase 5 se parte en dos: el registro interno de
 - **Costo y ganancia por animal**: precio de compra + gastos prorrateados (5a) + tratamientos, contra el valor estimado (peso × USD/kg de referencia).
 - **Peso estimado con la cámara del teléfono**: es visión por computadora (servicio de IA, fase 6). Paso intermedio barato: estimación por perímetro torácico (cinta bovinométrica).
 
-**Orden confirmado (dic 2026)** para los pedidos de arriba: 1) sanidad + ficha completa ✅, 2) foto y QR ✅, 3) costo y ganancia por animal ✅, 4) peso con cinta (ya) y con cámara (con el servicio de IA).
+**Orden confirmado (dic 2026)** para los pedidos de arriba: 1) sanidad + ficha completa ✅, 2) foto y QR ✅, 3) costo y ganancia por animal ✅, 4) peso con la cámara ✅ (se descartó la cinta: el usuario quiere la foto).
+
+### Peso por foto — hecho (primer uso del servicio de IA)
+- **Servicio `ia/`** (Python/FastAPI, solo red interna, puerto 8001): `POST /peso/foto` (multipart `foto`), `GET /salud`. No guarda nada.
+  - Silueta con **DeepLabV3-MobileNetV3 de torchvision** (clase VOC "cow"; licencia BSD). **No usar YOLO de Ultralytics (AGPL)**. Los pesos (~45 MB) se bajan la primera vez a `~/.cache/torch`.
+  - Escala: **tarjeta con marcador ArUco DICT_4X4_50 id 0 de 18 cm** (PDF en `features/peso_foto/tarjeta_pdf.dart`; los bits del marcador y los 18 cm deben coincidir con `ia/app/medicion.py`).
+  - Medidas: filas "de tronco" de la silueta (≥ 55 % del ancho máximo) → profundidad y largo; perímetro ≈ profundidad × 2,65; peso = perímetro² × largo / 10840 (Schaeffer). Devuelve una vista previa JPEG (base64) con lo medido. Sin tarjeta o sin animal → 422 con el motivo.
+- **Backend**: puerto `ia.EstimadorPesoFoto` + `EstimadorPesoHttp` (HTTP/1.1 obligatorio: el h2c del cliente de Java rompe con uvicorn). `POST /api/animales/{id}/peso-foto` guarda la foto (`archivo` FOTO_PESO) y la estimación (V7 `estimacion_peso`, inmutable, RLS); **no** registra el pesaje.
+- **Calibración** (`CalibracionPeso`): pares = (peso por fórmula de cada foto anterior del cliente, pesaje de báscula del mismo animal a ±3 días, PESADA/INGRESO sin `metodo` FOTO y no anulado). 0 pares: fórmula ±20 %; < 8: × mediana real/fórmula; ≥ 8: recta por mínimos cuadrados, rango del error (5–25 %).
+- **Confirmación**: evento `PESADA` con `datos.estimacionId` → el backend pone `metodo = FOTO` y copia `pesoMinKg`/`pesoMaxKg`. Sin `metodo` = báscula. Los pesajes por foto **sí** cuentan en peso actual, GDP e índices (marcados en el historial).
+- Tests: el contexto de integración usa una IA falsa (`IntegracionBase.medicionIa`); `ia/tests` usa siluetas sintéticas.
+- Pendiente: probar con fotos reales de la finca y juntar pares con báscula; foto desde arriba o con profundidad para mejorar la precisión.
 
 ### Costo y ganancia por animal — hecho
 - **Migración V6**: `animal.costo_inicial_usd` (precio de compra o valor de inventario; editable con `PUT /api/animales/{id}/costo-inicial`, no aplica a nacidos en la finca) y `precio_referencia` (USD/kg en pie por `CategoriaBovina` o `GENERAL`, con RLS).
@@ -188,6 +199,7 @@ Tokens y tema: `frontend/lib/ui/tema.dart`. Antes de crear un color o un radio n
 | GET | `/api/animales/qr/{qrToken}` | ficha por el QR del arete (mismo cliente) |
 | GET | `/api/establecimientos/{id}/etiquetas-qr[?rodeoId=]` | datos de la hoja de etiquetas |
 | GET | `/api/archivos/{id}[?miniatura=true]` | foto (acceso a la finca del archivo) |
+| POST | `/api/animales/{id}/peso-foto` (multipart `foto`) | acceso + escritura; estimación (no registra el pesaje) |
 | GET | `/api/establecimientos/{id}/indicadores/peso?periodo=SEMANA\|MES\|ANIO[&rodeoId=][&categoria=VACA…]` | índices de pesaje por periodo |
 
 ### Índices de pesaje
@@ -224,9 +236,12 @@ docker compose up -d                      # PostgreSQL 17 + PostGIS + TimescaleD
 cd backend && mvn spring-boot:run         # API en :8080 (aplica migraciones al arrancar)
 cd backend && mvn test                    # tests de integración con Testcontainers (requiere Docker)
 cd frontend && flutter run -d chrome      # o -d windows / un emulador Android
+cd ia && python -m venv .venv && .venv/Scripts/pip install -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
+cd ia && .venv/Scripts/python -m uvicorn app.main:app --port 8001   # servicio de IA (peso por foto)
+cd ia && .venv/Scripts/python -m pytest
 ```
 
-- Variables de entorno del backend (con valores por defecto para dev): `AGRO_DB_URL`, `AGRO_DB_APP_USER`, `AGRO_DB_APP_PASSWORD`, `AGRO_DB_OWNER_USER`, `AGRO_DB_OWNER_PASSWORD`, `AGRO_JWT_SECRET` (obligatorio fuera de dev, ≥ 32 bytes), `AGRO_CORS_ORIGENES`, `AGRO_ARCHIVOS_DIR`, `AGRO_QR_URL_BASE`.
+- Variables de entorno del backend (con valores por defecto para dev): `AGRO_DB_URL`, `AGRO_DB_APP_USER`, `AGRO_DB_APP_PASSWORD`, `AGRO_DB_OWNER_USER`, `AGRO_DB_OWNER_PASSWORD`, `AGRO_JWT_SECRET` (obligatorio fuera de dev, ≥ 32 bytes), `AGRO_CORS_ORIGENES`, `AGRO_ARCHIVOS_DIR`, `AGRO_QR_URL_BASE`, `AGRO_IA_URL` (por defecto `http://localhost:8001`).
 - Frontend: URL de la API con `--dart-define=API_URL=...` (por defecto `localhost:8080`; en emulador Android `10.0.2.2:8080`).
 - En Windows, Flutter con plugins requiere **Modo de desarrollador** activado (`start ms-settings:developers`).
 - Stack real: Spring Boot 4.2 (Java 21, Hibernate 7, Jackson 3), Flutter 3.x / Dart 3.13.
