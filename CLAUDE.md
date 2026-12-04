@@ -93,6 +93,14 @@ Las fases 1–3 están hechas. La fase 5 se parte en dos: el registro interno de
 
 **Orden confirmado (dic 2026)** para los pedidos de arriba: 1) sanidad + ficha completa ✅, 2) foto y QR ✅, 3) costo y ganancia por animal ✅, 4) peso con la cámara ✅ (se descartó la cinta: el usuario quiere la foto).
 
+### Gestión de usuarios — hecha
+- **Migración V8**: `usuario.version_sesion` y `debe_cambiar_clave`; función `auth_estado_sesion(uuid)` (SECURITY DEFINER, segunda y última puerta sin tenant junto con `auth_buscar_usuario`).
+- **Revocación**: el JWT lleva `ver` (versión de sesión). `config.SesionesVigentes` (validador del `JwtDecoder`) rechaza tokens de usuarios desactivados o con versión vieja; caché en memoria de 30 s que se borra al cambiar un usuario en esta instancia. Cambiar rol, desactivar o cambiar clave **sube la versión** (métodos de `Usuario`): no tocar esos campos por otro lado.
+- **Invitación sin correo**: el ADMIN crea el usuario y recibe una clave temporal de 10 caracteres (se muestra una vez, no se guarda en claro); al entrar, `debeCambiarClave` obliga a elegir otra (`CambiarClavePage` reemplaza a toda la app). `POST /api/auth/clave` devuelve una sesión nueva y cierra las demás.
+- **Reglas**: un solo ADMIN por cuenta (no se crea ni se modifica por la API); OPERADOR/CONSULTA necesitan al menos una finca; GERENTE no lleva asignaciones (ve todas). Las fincas se validan contra el cliente.
+- Flutter: `features/usuarios/` (lista, invitar/editar en hoja, clave temporal); menú de cuenta en el encabezado del inicio.
+- Pendiente: invitación por email o WhatsApp con enlace, cuando haya un proveedor de envío.
+
 ### Peso por foto — hecho (primer uso del servicio de IA)
 - **Servicio `ia/`** (Python/FastAPI, solo red interna, puerto 8001): `POST /peso/foto` (multipart `foto`), `GET /salud`. No guarda nada.
   - Silueta con **DeepLabV3-MobileNetV3 de torchvision** (clase VOC "cow"; licencia BSD). **No usar YOLO de Ultralytics (AGPL)**. Los pesos (~45 MB) se bajan la primera vez a `~/.cache/torch`.
@@ -200,6 +208,10 @@ Tokens y tema: `frontend/lib/ui/tema.dart`. Antes de crear un color o un radio n
 | GET | `/api/establecimientos/{id}/etiquetas-qr[?rodeoId=]` | datos de la hoja de etiquetas |
 | GET | `/api/archivos/{id}[?miniatura=true]` | foto (acceso a la finca del archivo) |
 | POST | `/api/animales/{id}/peso-foto` (multipart `foto`) | acceso + escritura; estimación (no registra el pesaje) |
+| POST | `/api/auth/clave` | autenticado — cambia la clave propia, devuelve sesión nueva |
+| GET/POST | `/api/usuarios` | ADMIN — listar / invitar (devuelve `claveTemporal`) |
+| PUT | `/api/usuarios/{id}` | ADMIN — rol, `activo`, `establecimientoIds` |
+| POST | `/api/usuarios/{id}/clave-temporal` | ADMIN — clave olvidada |
 | GET | `/api/establecimientos/{id}/indicadores/peso?periodo=SEMANA\|MES\|ANIO[&rodeoId=][&categoria=VACA…]` | índices de pesaje por periodo |
 
 ### Índices de pesaje
@@ -222,7 +234,6 @@ Tokens y tema: `frontend/lib/ui/tema.dart`. Antes de crear un color o un radio n
 
 ### Pendiente / siguiente
 - **Manejo por lote**: `lote` + `evento_lote` (hypertable) para porcinos de levante/engorde, aves y patos.
-- **Gestión de usuarios**: invitar OPERADOR/CONSULTA y asignarlos a establecimientos (hoy solo existe el ADMIN del registro).
 - **Offline real en Flutter** (Drift): cola local de eventos con `sincronizado = false`; el backend ya es idempotente.
 - **Venta → guía SIGMAV**: hoy la guía es un texto libre en `datos.guiaMovilizacion`; enlazar con `sanidad.GuiaMovilizacion` cuando exista ese módulo.
 - Paginación del listado de animales cuando un establecimiento supere unos miles de cabezas.
