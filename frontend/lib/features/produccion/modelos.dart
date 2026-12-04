@@ -147,6 +147,7 @@ class Animal {
     this.condicionCorporal,
     this.fotoId,
     this.establecimientoId,
+    this.especieId,
   });
 
   factory Animal.desdeJson(Map<String, dynamic> j) => Animal(
@@ -166,7 +167,13 @@ class Animal {
         condicionCorporal: (j['condicionCorporal'] as num?)?.toDouble(),
         fotoId: j['fotoId'] as String?,
         establecimientoId: j['establecimientoId'] as String?,
+        especieId: j['especieId'] as int?,
       );
+
+  /// 1 = bovino (el peso por foto solo aplica a bovinos).
+  final int? especieId;
+
+  bool get esBovino => especieId == null || especieId == 1;
 
   /// Finca del animal (para abrir la ficha desde el lector de QR).
   final String? establecimientoId;

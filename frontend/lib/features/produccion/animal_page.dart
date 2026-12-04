@@ -11,6 +11,7 @@ import '../economia/panel_economia.dart';
 import '../establecimientos/establecimiento.dart';
 import '../identificacion/foto_animal.dart';
 import '../identificacion/qr_animal.dart';
+import '../peso_foto/estimar_peso_page.dart';
 import '../sanidad/aplicacion_sheet.dart';
 import 'modelos.dart';
 import 'nuevo_evento_sheet.dart';
@@ -115,6 +116,16 @@ class _AnimalPageState extends State<AnimalPage> {
     }
   }
 
+  Future<void> _pesoPorFoto() async {
+    final nuevo = await Navigator.of(context).push(MaterialPageRoute<AnimalDetalle>(
+      builder: (_) => EstimarPesoPage(api: _api, animal: _detalle!.animal),
+    ));
+    if (nuevo != null && mounted) {
+      setState(() => _detalle = nuevo);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Pesaje por foto guardado')));
+    }
+  }
+
   void _abrirOtro(String id) {
     Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => AnimalPage(sesion: widget.sesion, animalId: id, establecimiento: widget.establecimiento),
@@ -177,6 +188,15 @@ class _AnimalPageState extends State<AnimalPage> {
                               _Ficha(detalle: d, alAbrir: _abrirOtro),
                               const SizedBox(height: AgroEspacio.m),
                               _Indicadores(detalle: d),
+                              if (puedeEscribir && activo && d.animal.esBovino)
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: TextButton.icon(
+                                    onPressed: _pesoPorFoto,
+                                    icon: const Icon(Icons.add_a_photo_outlined),
+                                    label: const Text('Estimar peso con una foto'),
+                                  ),
+                                ),
                               const SizedBox(height: AgroEspacio.m),
                               _PanelSalud(
                                 detalle: d,
@@ -746,7 +766,12 @@ class _CurvaPesoState extends State<_CurvaPeso> {
 String describirEvento(Evento e) {
   final d = e.datos;
   final partes = <String>[
-    if (e.pesoKg != null) '${formatearNumero(e.pesoKg!)} kg',
+    if (e.pesoKg != null)
+      d['metodo'] == 'FOTO'
+          ? '≈ ${formatearNumero(e.pesoKg!)} kg por foto'
+              '${d['pesoMinKg'] == null ? '' : ' (${formatearNumero(d['pesoMinKg'] as num, decimales: 0)}–'
+                  '${formatearNumero(d['pesoMaxKg'] as num, decimales: 0)})'}'
+          : '${formatearNumero(e.pesoKg!)} kg',
     if (d['resultado'] == 'PRENADA') 'Preñada',
     if (d['resultado'] == 'VACIA') 'Vacía',
     if (d['mesesGestacion'] != null) '${d['mesesGestacion']} meses de gestación',
