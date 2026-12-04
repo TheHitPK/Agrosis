@@ -19,6 +19,16 @@ enum Rol {
 
   /// CONSULTA es solo lectura.
   bool get puedeEscribir => this != Rol.consulta;
+
+  bool get administraUsuarios => this == Rol.admin;
+
+  /// Qué puede hacer cada rol, en palabras del usuario.
+  String get descripcion => switch (this) {
+        Rol.admin => 'Dueño de la cuenta: todo, incluidos los usuarios.',
+        Rol.gerente => 'Ve y maneja todas las fincas, y las finanzas.',
+        Rol.operador => 'Registra animales y eventos solo en las fincas asignadas.',
+        Rol.consulta => 'Solo mira las fincas asignadas; no puede cambiar nada.',
+      };
 }
 
 class Perfil {
@@ -29,6 +39,7 @@ class Perfil {
     required this.rol,
     required this.clienteId,
     required this.clienteNombre,
+    this.debeCambiarClave = false,
   });
 
   factory Perfil.desdeJson(Map<String, dynamic> j) {
@@ -41,6 +52,7 @@ class Perfil {
       rol: Rol.desde(u['rol'] as String),
       clienteId: c['id'] as String,
       clienteNombre: c['nombre'] as String,
+      debeCambiarClave: u['debeCambiarClave'] as bool? ?? false,
     );
   }
 
@@ -50,6 +62,9 @@ class Perfil {
   final Rol rol;
   final String clienteId;
   final String clienteNombre;
+
+  /// Entró con una clave temporal que le dio el administrador: debe elegir la suya.
+  final bool debeCambiarClave;
 }
 
 enum EstadoSesion { iniciando, anonima, activa }
@@ -109,6 +124,12 @@ class Sesion extends ChangeNotifier {
       'email': email.trim(),
       'password': password,
     });
+    await _guardar(r as Map<String, dynamic>);
+  }
+
+  /// Cambia la clave propia. El backend cierra las demás sesiones y devuelve un token nuevo.
+  Future<void> cambiarClave(String actual, String nueva) async {
+    final r = await api.post('/api/auth/clave', {'actual': actual, 'nueva': nueva});
     await _guardar(r as Map<String, dynamic>);
   }
 

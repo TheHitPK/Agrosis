@@ -9,6 +9,8 @@ import '../../ui/tema.dart';
 import '../../ui/vidrio.dart';
 import '../identificacion/qr_animal.dart';
 import '../produccion/establecimiento_page.dart';
+import '../usuarios/cambiar_clave_page.dart';
+import '../usuarios/usuarios_page.dart';
 import 'establecimiento.dart';
 import 'nuevo_establecimiento_sheet.dart';
 
@@ -73,6 +75,8 @@ class _InicioPageState extends State<InicioPage> {
                 SliverToBoxAdapter(child: _Encabezado(
                   perfil: perfil,
                   alCerrar: widget.sesion.cerrar,
+                  alAbrir: (pagina) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => pagina)),
+                  sesion: widget.sesion,
                   alEscanear: () => Navigator.of(context).push(MaterialPageRoute<void>(
                     builder: (_) => EscanerQrPage(sesion: widget.sesion),
                   )),
@@ -138,12 +142,22 @@ class _InicioPageState extends State<InicioPage> {
       SliverPadding(padding: const EdgeInsets.all(AgroEspacio.l), sliver: SliverToBoxAdapter(child: hijo));
 }
 
+enum _Cuenta { usuarios, clave, salir }
+
 class _Encabezado extends StatelessWidget {
-  const _Encabezado({required this.perfil, required this.alCerrar, required this.alEscanear});
+  const _Encabezado({
+    required this.perfil,
+    required this.alCerrar,
+    required this.alEscanear,
+    required this.alAbrir,
+    required this.sesion,
+  });
 
   final Perfil perfil;
   final VoidCallback alCerrar;
   final VoidCallback alEscanear;
+  final ValueChanged<Widget> alAbrir;
+  final Sesion sesion;
 
   @override
   Widget build(BuildContext context) {
@@ -166,7 +180,30 @@ class _Encabezado extends StatelessWidget {
             ),
           ),
           IconButton(tooltip: 'Escanear arete (QR)', icon: const Icon(Icons.qr_code_scanner_rounded), onPressed: alEscanear),
-          IconButton(tooltip: 'Cerrar sesión', icon: const Icon(Icons.logout_rounded), onPressed: alCerrar),
+          PopupMenuButton<_Cuenta>(
+            tooltip: 'Cuenta',
+            icon: const Icon(Icons.account_circle_outlined),
+            onSelected: (o) => switch (o) {
+              _Cuenta.usuarios => alAbrir(UsuariosPage(sesion: sesion)),
+              _Cuenta.clave => alAbrir(CambiarClavePage(sesion: sesion)),
+              _Cuenta.salir => alCerrar(),
+            },
+            itemBuilder: (_) => [
+              if (perfil.rol.administraUsuarios)
+                const PopupMenuItem(
+                  value: _Cuenta.usuarios,
+                  child: ListTile(leading: Icon(Icons.group_outlined), title: Text('Usuarios')),
+                ),
+              const PopupMenuItem(
+                value: _Cuenta.clave,
+                child: ListTile(leading: Icon(Icons.key_outlined), title: Text('Cambiar contraseña')),
+              ),
+              const PopupMenuItem(
+                value: _Cuenta.salir,
+                child: ListTile(leading: Icon(Icons.logout_rounded), title: Text('Cerrar sesión')),
+              ),
+            ],
+          ),
         ],
       ),
     );
