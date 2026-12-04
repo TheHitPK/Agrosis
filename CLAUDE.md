@@ -93,6 +93,15 @@ Las fases 1–3 están hechas. La fase 5 se parte en dos: el registro interno de
 
 **Orden confirmado (dic 2026)** para los pedidos de arriba: 1) sanidad + ficha completa ✅, 2) foto y QR ✅, 3) costo y ganancia por animal ✅, 4) peso con la cámara ✅ (se descartó la cinta: el usuario quiere la foto).
 
+### Trabajo sin conexión — hecho (Flutter)
+- **`core/offline.dart` (`Offline`)**: copia local de lo leído y cola de lo registrado. Almacén intercambiable `AlmacenLocal`: `AlmacenDrift` (SQLite vía `drift_flutter`, **sin generación de código**: dos tablas con SQL a mano en `core/almacen_drift.dart`) en teléfono y escritorio; `AlmacenMemoria` en web y tests.
+- **Lectura**: `api.leer(ruta)` = GET que guarda la respuesta; sin señal devuelve la última copia (por usuario) y la franja avisa "datos de las hh:mm". Usarlo en pantallas de campo; finanzas sigue con `get` (asume conexión).
+- **Escritura**: `api.enviarConCola(ruta, cuerpo, descripcion:, animalId:)`. Solo para registros **idempotentes** (cuerpo con `id` o `loteId`): eventos del animal (incluida la anulación) y aplicaciones sanitarias. Sin señal devuelve `EnCola` y la pantalla avisa con `avisarEnCola`. El alta de animales, gastos y peso por foto exigen conexión.
+- **Envío**: en orden de registro; cualquier respuesta del servidor tras estar sin señal dispara el envío, además de un reintento cada 30 s y el botón "Enviar ahora". Sin señal, 401 o 5xx cortan la ronda (no se desordena); otros 4xx quedan como **rechazados** con el motivo y se pueden descartar.
+- **Sesión**: el perfil se guarda junto al token; sin señal la app abre con la última sesión. Al cerrar sesión se borra la copia de lectura pero **no** la cola (se envía cuando ese usuario vuelva a entrar).
+- UI: `features/offline/barra_sincronizacion.dart`, montada una vez en `MaterialApp.builder` (usa `AgroApp.navegador` para abrir la cola). La ficha del animal muestra sus registros pendientes y se recarga cuando se envían.
+- Pendiente: alta de animales sin señal (necesita id generado en el cliente e idempotencia en el backend), service worker para abrir la web sin señal.
+
 ### Gestión de usuarios — hecha
 - **Migración V8**: `usuario.version_sesion` y `debe_cambiar_clave`; función `auth_estado_sesion(uuid)` (SECURITY DEFINER, segunda y última puerta sin tenant junto con `auth_buscar_usuario`).
 - **Revocación**: el JWT lleva `ver` (versión de sesión). `config.SesionesVigentes` (validador del `JwtDecoder`) rechaza tokens de usuarios desactivados o con versión vieja; caché en memoria de 30 s que se borra al cambiar un usuario en esta instancia. Cambiar rol, desactivar o cambiar clave **sube la versión** (métodos de `Usuario`): no tocar esos campos por otro lado.
@@ -234,7 +243,6 @@ Tokens y tema: `frontend/lib/ui/tema.dart`. Antes de crear un color o un radio n
 
 ### Pendiente / siguiente
 - **Manejo por lote**: `lote` + `evento_lote` (hypertable) para porcinos de levante/engorde, aves y patos.
-- **Offline real en Flutter** (Drift): cola local de eventos con `sincronizado = false`; el backend ya es idempotente.
 - **Venta → guía SIGMAV**: hoy la guía es un texto libre en `datos.guiaMovilizacion`; enlazar con `sanidad.GuiaMovilizacion` cuando exista ese módulo.
 - Paginación del listado de animales cuando un establecimiento supere unos miles de cabezas.
 
