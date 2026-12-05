@@ -93,6 +93,15 @@ Las fases 1–3 están hechas. La fase 5 se parte en dos: el registro interno de
 
 **Orden confirmado (dic 2026)** para los pedidos de arriba: 1) sanidad + ficha completa ✅, 2) foto y QR ✅, 3) costo y ganancia por animal ✅, 4) peso con la cámara ✅ (se descartó la cinta: el usuario quiere la foto).
 
+### Potreros, agua y pastoreo — hecho (`recursos`)
+- **Migración V10**: `potrero` (`poligono geometry(Polygon,4326)` con índice GIST y `CHECK ST_IsValid`, `superficie_ha`, `pasto`, `descanso_objetivo_dias`, `activo`), `fuente_agua` (tipo POZO/JAGUEY/LAGUNA/RIO/QUEBRADA/MANANTIAL/TANQUE/BEBEDERO, punto opcional, estado OPERATIVA/BAJA/SECA/DANADA con `estado_desde`) y `registro_pastoreo` (una fila por **estadía** de un rodeo en un potrero; `salida` NULL = sigue ahí). RLS en las tres; sin `DELETE` (baja con `activo`, estadías con `anulado`).
+- **Polígono**: la API recibe y devuelve `vertices` = lista de `[lat, lng]` sin repetir el primero (JTS usa x = lng). Se valida con JTS (`isValid`: bordes cruzados → 400). La superficie la calcula PostGIS (`ST_Area(::geography)`, en ha); sin polígono se acepta a mano. Centro para la etiqueta = `getInteriorPoint` (cae dentro aunque el potrero tenga forma de L).
+- **Movimientos** (`RecursosService.mover`): cierran la estadía abierta del rodeo con la misma fecha y abren la nueva (`em.flush()` entre medio: el índice único parcial permite una sola estadía abierta por rodeo y Hibernate ordena INSERT antes que UPDATE). Idempotentes por `id`; `potreroId` null = sacar. Un movimiento con fecha anterior al último del rodeo → 409 (no se reordena la historia). Solo se anula la estadía **actual**; si el rodeo venía de otro potrero, esa estadía se reabre.
+- **Estado al leer** (nada guardado): OCUPADO (días desde la primera entrada vigente), DESCANSO (días desde la última salida, `listoEl` = salida + objetivo), LISTO, SIN_USO, BAJA. Carga = UA/ha con UA = peso actual ÷ 450 (animales sin pesar = 1 UA), por `rodeo_id` de los animales activos.
+- **Panel único**: `GET /api/establecimientos/{id}/pastoreo` trae potreros, rodeos con su ubicación y fuentes (una sola lectura cacheable sin señal); todas las escrituras devuelven el panel recalculado.
+- Flutter: `features/potreros/` con `flutter_map` (BSD) + `latlong2`. **Teselas** configurables con `--dart-define=MAPA_TESELAS=...` y `MAPA_ATRIBUCION`; por defecto OpenStreetMap, que solo admite uso liviano: en producción usar un proveedor con clave (y vista satelital para ver las cercas). Los tests ponen `ConfigMapa.urlTeselas = null`. Dibujo tocando las esquinas; vista previa de hectáreas con proyección local (la que vale es la del servidor). Movimientos, alta de potreros/fuentes y anulación van por `enviarConCola` con la clave `pastoreo-<establecimientoId>`; editar potrero y estado de la fuente exigen conexión.
+- Pendiente: lotes (cerdos) en potreros, historial de estados del agua, aviso de superposición entre potreros, importar KML/GeoJSON o caminar la cerca con GPS.
+
 ### Manejo por lote — hecho
 - **Migración V9**: `lote` (datos del alta + columnas de proyección: `estado`, `cantidad_actual`, `muertes`, `descartes`, `vendidos`, `peso_promedio_kg`, `alimento_kg`, `huevos`, `retiro_carne_hasta`…) y `evento_lote` (hypertable de 3 meses, PK `(id, fecha)`, inmutable: `agro_app` sin `UPDATE`/`DELETE`; `lote` sin `DELETE`). RLS en ambas. Código único por finca (sin distinguir mayúsculas).
 - **Especies**: solo las de `manejo_lote` (porcino, aves y patos). Las de postura (5, 8) admiten POSTURA o LEVANTE; las demás ENGORDE o LEVANTE.
@@ -235,6 +244,12 @@ Tokens y tema: `frontend/lib/ui/tema.dart`. Antes de crear un color o un radio n
 | POST | `/api/establecimientos/{id}/lotes` | acceso + escritura; crea el lote y su INGRESO |
 | GET | `/api/lotes/{id}` | ficha del lote: indicadores + historial |
 | POST | `/api/lotes/{id}/eventos` | acceso + escritura; devuelve la ficha recalculada |
+| GET | `/api/establecimientos/{id}/pastoreo` | panel: potreros con estado, rodeos y agua |
+| POST | `/api/establecimientos/{id}/potreros` · PUT `/api/potreros/{id}` | escritura; `vertices` [[lat,lng]…] |
+| GET | `/api/potreros/{id}` | ficha: historial de pastoreo, agua, promedios |
+| POST | `/api/establecimientos/{id}/pastoreo/movimientos` | escritura; mueve o saca un rodeo (idempotente) |
+| POST | `/api/pastoreo/{registroId}/anular` | escritura; solo la estadía actual |
+| POST | `/api/establecimientos/{id}/fuentes-agua` · PUT `/api/fuentes-agua/{id}/estado` | escritura |
 | GET | `/api/establecimientos/{id}/indicadores/peso?periodo=SEMANA\|MES\|ANIO[&rodeoId=][&categoria=VACA…]` | índices de pesaje por periodo |
 
 ### Índices de pesaje
