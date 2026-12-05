@@ -10,6 +10,7 @@ import '../establecimientos/establecimiento.dart';
 import '../identificacion/foto_animal.dart';
 import '../identificacion/qr_animal.dart';
 import '../lotes/lotes_page.dart';
+import '../potreros/potreros_page.dart';
 import '../sanidad/sanidad_page.dart';
 import 'animal_page.dart';
 import 'indicadores_peso_page.dart';
@@ -114,6 +115,13 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
           tooltip: 'Imprimir etiquetas QR',
           icon: const Icon(Icons.print_outlined),
           onPressed: () => imprimirHojaEtiquetas(context, api: widget.sesion.api, finca: widget.establecimiento),
+        ),
+        IconButton(
+          tooltip: 'Potreros y agua',
+          icon: const Icon(Icons.fence_rounded),
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => PotrerosPage(sesion: widget.sesion, establecimiento: widget.establecimiento),
+          )),
         ),
         IconButton(
           tooltip: 'Lotes: aves, patos y cerdos de engorde',
