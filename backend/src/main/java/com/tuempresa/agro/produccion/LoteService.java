@@ -1,0 +1,459 @@
+package com.tuempresa.agro.produccion;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+import jakarta.persistence.EntityManager;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import com.tuempresa.agro.config.TenantContext;
+import com.tuempresa.agro.establecimiento.AccesoEstablecimiento;
+import com.tuempresa.agro.produccion.EventoLote.Tipo;
+import com.tuempresa.agro.produccion.LoteDtos.EventoLoteDto;
+import com.tuempresa.agro.produccion.LoteDtos.EventoLoteRequest;
+import com.tuempresa.agro.produccion.LoteDtos.Indicadores;
+import com.tuempresa.agro.produccion.LoteDtos.LoteDetalle;
+import com.tuempresa.agro.produccion.LoteDtos.LoteRequest;
+import com.tuempresa.agro.produccion.LoteDtos.LoteResumen;
+import com.tuempresa.agro.produccion.ProduccionDtos.RazaDto;
+import com.tuempresa.agro.tenant.UsuarioActual;
+
+/**
+ * Manejo por lote (porcinos de levante/engorde, aves y patos). Mismo modelo
+ * que los animales: eventos inmutables con id del cliente (idempotentes) y
+ * proyección recalculada desde el historial completo.
+ */
+@Service
+public class LoteService {
+
+    private static final Duration TOLERANCIA_FUTURO = Duration.ofMinutes(10);
+
+    /** Especies de postura: el lote es de POSTURA o LEVANTE (pollitas). */
+    private static final Set<String> ESPECIES_POSTURA = Set.of("AVE_POSTURA", "PATO_PONEDOR");
+
+    private static final Set<String> DATOS_APLICACION = Set.of(
+            "productoId", "producto", "dosis", "unidad", "via", "proximaDosis", "aplicadoPor", "motivo",
+            ProyeccionLote.DATO_RETIRO_CARNE, "costoUsd");
+
+    private static final Map<Tipo, Set<String>> DATOS_PERMITIDOS = Map.ofEntries(
+            Map.entry(Tipo.MORTALIDAD, Set.of("causa")),
+            Map.entry(Tipo.DESCARTE, Set.of("motivo")),
+            Map.entry(Tipo.VENTA, Set.of("precioUsd", "comprador", "guiaMovilizacion")),
+            Map.entry(Tipo.ALIMENTO, Set.of("alimento")),
+            Map.entry(Tipo.PRODUCCION_HUEVOS, Set.of("rotos")),
+            Map.entry(Tipo.VACUNACION, DATOS_APLICACION),
+            Map.entry(Tipo.TRATAMIENTO, DATOS_APLICACION),
+            Map.entry(Tipo.ANULACION, Set.of(ProyeccionLote.DATO_EVENTO_ANULADO, "motivo")));
+
+    private final AccesoEstablecimiento acceso;
+    private final LoteRepository lotes;
+    private final EventoLoteRepository eventos;
+    private final EspecieRepository especies;
+    private final RazaRepository razas;
+    private final JdbcClient jdbc;
+    private final EntityManager em;
+
+    public LoteService(AccesoEstablecimiento acceso, LoteRepository lotes, EventoLoteRepository eventos,
+                       EspecieRepository especies, RazaRepository razas, JdbcClient jdbc, EntityManager em) {
+        this.acceso = acceso;
+        this.lotes = lotes;
+        this.eventos = eventos;
+        this.especies = especies;
+        this.razas = razas;
+        this.jdbc = jdbc;
+        this.em = em;
+    }
+
+    // ------------------------------------------------------------------ consultas
+
+    @Transactional(readOnly = true)
+    public List<LoteResumen> listar(UUID establecimientoId, boolean incluirCerrados) {
+        UsuarioActual u = acceso.verificarLectura(establecimientoId);
+        List<Lote> lista = incluirCerrados
+                ? lotes.findByClienteIdAndEstablecimientoIdOrderByFechaIngresoDesc(u.clienteId(), establecimientoId)
+                : lotes.findByClienteIdAndEstablecimientoIdAndEstadoOrderByFechaIngresoDesc(
+                        u.clienteId(), establecimientoId, Lote.Estado.ACTIVO);
+        Map<Short, Especie> esp = especies.findAll().stream().collect(Collectors.toMap(Especie::getId, Function.identity()));
+        Map<Integer, Raza> rz = razas.findAllById(lista.stream().map(Lote::getRazaId).filter(java.util.Objects::nonNull)
+                .collect(Collectors.toSet())).stream().collect(Collectors.toMap(Raza::getId, Function.identity()));
+        LocalDate hoy = LocalDate.now(AnimalService.ZONA);
+        return lista.stream().map(l -> resumen(l, esp.get(l.getEspecieId()), rz.get(l.getRazaId()), hoy)).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public LoteDetalle detalle(UUID loteId) {
+        Lote l = buscar(loteId);
+        acceso.verificarLectura(l.getEstablecimientoId());
+        return armarDetalle(l);
+    }
+
+    // ------------------------------------------------------------------ alta
+
+    @Transactional
+    public LoteDetalle crear(UUID establecimientoId, LoteRequest r) {
+        UsuarioActual u = acceso.verificarEscritura(establecimientoId);
+        if (r.id() != null) {
+            var previo = lotes.findByIdAndClienteId(r.id(), u.clienteId());
+            if (previo.isPresent()) {
+                return armarDetalle(previo.get()); // reintento de un alta hecha sin señal
+            }
+        }
+        Especie especie = especies.findById(r.especieId()).orElseThrow(() -> invalido("Especie inexistente"));
+        if (!especie.isManejoLote()) {
+            throw invalido(especie.getNombre() + " se maneja por animal individual, no por lote");
+        }
+        boolean postura = ESPECIES_POSTURA.contains(especie.getCodigo());
+        if (postura && r.proposito() == Lote.Proposito.ENGORDE) {
+            throw invalido(especie.getNombre() + ": el lote es de postura o de levante");
+        }
+        if (!postura && r.proposito() == Lote.Proposito.POSTURA) {
+            throw invalido(especie.getNombre() + ": el lote es de engorde o de levante");
+        }
+        if (r.razaId() != null) {
+            razas.findById(r.razaId())
+                    .filter(rz -> rz.getEspecieId().equals(r.especieId())
+                            && (rz.getClienteId() == null || rz.getClienteId().equals(u.clienteId())))
+                    .orElseThrow(() -> invalido("Raza inexistente para esta especie"));
+        }
+        String codigo = r.codigo().trim();
+        if (lotes.existeCodigo(establecimientoId, codigo)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Ya existe el lote " + codigo + " en esta finca");
+        }
+        Instant fecha = r.fechaIngreso() != null ? r.fechaIngreso() : Instant.now();
+        validarNoFutura(fecha);
+
+        Lote l = new Lote(r.id(), u.clienteId(), establecimientoId, r.especieId(), r.razaId(), codigo, r.proposito(),
+                r.ubicacion() == null || r.ubicacion().isBlank() ? null : r.ubicacion().trim(), fecha,
+                r.edadIngresoDias() != null ? r.edadIngresoDias() : 0);
+        em.persist(l);
+        em.persist(new EventoLote(null, fecha, l, Tipo.INGRESO, r.cantidad(), r.pesoPromedioKg(), Map.of(),
+                r.observacion(), u.id()));
+        em.flush();
+        recalcular(l, List.of());
+        return armarDetalle(l);
+    }
+
+    // ------------------------------------------------------------------ eventos
+
+    @Transactional
+    public LoteDetalle registrarEvento(UUID loteId, EventoLoteRequest r) {
+        Lote l = buscar(loteId);
+        UsuarioActual u = acceso.verificarEscritura(l.getEstablecimientoId());
+
+        if (r.id() != null) {
+            var previo = eventos.findFirstByClienteIdAndId(u.clienteId(), r.id());
+            if (previo.isPresent()) {
+                if (!previo.get().getLoteId().equals(l.getId())) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "Ese id de evento ya existe en otro lote");
+                }
+                return armarDetalle(l);
+            }
+        }
+
+        Tipo tipo = r.tipo();
+        if (tipo == Tipo.INGRESO) {
+            throw invalido("El ingreso se registra al crear el lote");
+        }
+        Instant fecha = r.fecha() != null ? r.fecha() : Instant.now();
+        validarNoFutura(fecha);
+        if (fecha.isBefore(l.getFechaIngreso())) {
+            throw invalido("La fecha es anterior al ingreso del lote");
+        }
+        if (l.getEstado() == Lote.Estado.CERRADO && tipo != Tipo.ANULACION && fecha.isAfter(l.getFechaCierre())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "El lote ya está cerrado (no le quedan animales)");
+        }
+
+        Map<String, Object> datos = filtrarDatos(tipo, r.datos());
+        validarPorTipo(l, tipo, r, datos, fecha);
+
+        EventoLote nuevo = new EventoLote(r.id(), fecha, l, tipo, r.cantidad(), r.kg(), datos, r.observacion(), u.id());
+        recalcular(l, List.of(nuevo)); // valida el saldo antes de guardar
+        em.persist(nuevo);
+        return armarDetalle(l);
+    }
+
+    private void validarPorTipo(Lote l, Tipo tipo, EventoLoteRequest r, Map<String, Object> datos, Instant fecha) {
+        boolean conCantidad = tipo.esSalida() || tipo == Tipo.PRODUCCION_HUEVOS;
+        if (conCantidad && r.cantidad() == null) {
+            throw invalido(tipo == Tipo.PRODUCCION_HUEVOS ? "Indica cuántos huevos" : "Indica cuántos animales");
+        }
+        if (!conCantidad && tipo != Tipo.PESADA && r.cantidad() != null) {
+            throw invalido("Ese registro no lleva cantidad");
+        }
+        boolean conKg = tipo == Tipo.PESADA || tipo == Tipo.ALIMENTO || tipo == Tipo.VENTA;
+        if ((tipo == Tipo.PESADA || tipo == Tipo.ALIMENTO) && r.kg() == null) {
+            throw invalido(tipo == Tipo.PESADA ? "Indica el peso promedio por animal en kg" : "Indica los kg de alimento");
+        }
+        if (!conKg && r.kg() != null) {
+            throw invalido("Ese registro no lleva kg");
+        }
+        switch (tipo) {
+            case PESADA -> {
+                if (r.kg().compareTo(BigDecimal.valueOf(400)) > 0) {
+                    throw invalido("El peso es por animal (promedio de la muestra), no el total");
+                }
+            }
+            case PRODUCCION_HUEVOS -> {
+                if (l.getProposito() != Lote.Proposito.POSTURA) {
+                    throw invalido("La recolección de huevos es de los lotes de postura");
+                }
+                Object rotos = datos.get("rotos");
+                if (rotos != null && numero(rotos, "huevos rotos") > r.cantidad()) {
+                    throw invalido("Los rotos no pueden ser más que los recogidos");
+                }
+            }
+            case VENTA -> {
+                LocalDate dia = fecha.atZone(AnimalService.ZONA).toLocalDate();
+                if (l.enRetiroCarne(dia)) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "El lote está en período de retiro de carne hasta el " + l.getRetiroCarneHasta()
+                                    + ": no se puede vender para consumo antes de esa fecha");
+                }
+            }
+            case VACUNACION, TRATAMIENTO -> aplicarProducto(l, datos, fecha);
+            case OBSERVACION -> {
+                if (r.observacion() == null || r.observacion().isBlank()) {
+                    throw invalido("Escribe la observación");
+                }
+            }
+            case ANULACION -> {
+                Object eventoId = datos.get(ProyeccionLote.DATO_EVENTO_ANULADO);
+                if (eventoId == null) {
+                    throw invalido("Indica el registro a anular");
+                }
+                EventoLote original = eventos.findFirstByClienteIdAndId(l.getClienteId(), uuid(eventoId.toString()))
+                        .filter(e -> e.getLoteId().equals(l.getId()))
+                        .orElseThrow(() -> invalido("El registro a anular no es de este lote"));
+                if (original.getTipo() == Tipo.INGRESO || original.getTipo() == Tipo.ANULACION) {
+                    throw invalido("No se puede anular el ingreso ni otra anulación");
+                }
+            }
+            default -> {
+                // MORTALIDAD, DESCARTE, ALIMENTO: sin más reglas.
+            }
+        }
+    }
+
+    /**
+     * Copia del botiquín el nombre, el retiro (desde la fecha de aplicación) y
+     * el costo (dosis total × costo por unidad). Sin producto del botiquín basta
+     * el nombre.
+     */
+    private void aplicarProducto(Lote l, Map<String, Object> datos, Instant fecha) {
+        datos.remove(ProyeccionLote.DATO_RETIRO_CARNE); // no lo manda el cliente
+        datos.remove("costoUsd");
+        LocalDate dia = fecha.atZone(AnimalService.ZONA).toLocalDate();
+        Object proxima = datos.get("proximaDosis");
+        if (proxima != null && !LocalDate.parse(proxima.toString()).isAfter(dia)) {
+            throw invalido("La próxima dosis debe ser posterior a la aplicación");
+        }
+        Object productoId = datos.get("productoId");
+        if (productoId == null) {
+            Object nombre = datos.get("producto");
+            if (nombre == null || nombre.toString().isBlank()) {
+                throw invalido("Indica el producto aplicado");
+            }
+            return;
+        }
+        var p = jdbc.sql("""
+                        SELECT nombre, unidad, retiro_carne_dias, costo_unidad_usd
+                        FROM producto_sanitario WHERE id = ? AND cliente_id = ?""")
+                .params(uuid(productoId.toString()), l.getClienteId())
+                .query((rs, n) -> Map.<String, Object>of(
+                        "nombre", rs.getString(1), "unidad", rs.getString(2), "retiro", rs.getInt(3),
+                        "costo", rs.getBigDecimal(4) == null ? BigDecimal.ZERO : rs.getBigDecimal(4)))
+                .optional()
+                .orElseThrow(() -> invalido("Producto inexistente"));
+        datos.put("producto", p.get("nombre"));
+        datos.putIfAbsent("unidad", p.get("unidad"));
+        int retiro = (Integer) p.get("retiro");
+        if (retiro > 0) {
+            datos.put(ProyeccionLote.DATO_RETIRO_CARNE, dia.plusDays(retiro).toString());
+        }
+        BigDecimal costo = (BigDecimal) p.get("costo");
+        Object dosis = datos.get("dosis");
+        if (dosis != null && costo.signum() > 0) {
+            datos.put("costoUsd", BigDecimal.valueOf(numero(dosis, "dosis")).multiply(costo)
+                    .setScale(2, RoundingMode.HALF_UP));
+        }
+    }
+
+    // ------------------------------------------------------------------ auxiliares
+
+    /** Recalcula la proyección con el historial guardado más los eventos nuevos (aún sin guardar). */
+    private ProyeccionLote.Estado recalcular(Lote l, List<EventoLote> nuevos) {
+        List<EventoLote> historial = new ArrayList<>(
+                eventos.findByClienteIdAndLoteIdOrderByFechaDescRegistradoEnDesc(l.getClienteId(), l.getId()));
+        historial.addAll(nuevos);
+        try {
+            return ProyeccionLote.aplicar(l, historial);
+        } catch (ProyeccionLote.SaldoNegativo e) {
+            throw invalido(e.getMessage());
+        }
+    }
+
+    private Lote buscar(UUID loteId) {
+        return lotes.findByIdAndClienteId(loteId, TenantContext.clienteRequerido())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Lote no encontrado"));
+    }
+
+    private static Map<String, Object> filtrarDatos(Tipo tipo, Map<String, Object> datos) {
+        Map<String, Object> limpio = new HashMap<>();
+        Set<String> permitidas = DATOS_PERMITIDOS.getOrDefault(tipo, Set.of());
+        if (datos != null) {
+            datos.forEach((k, v) -> {
+                if (permitidas.contains(k) && v != null) {
+                    limpio.put(k, v);
+                }
+            });
+        }
+        return limpio;
+    }
+
+    private static void validarNoFutura(Instant fecha) {
+        if (fecha.isAfter(Instant.now().plus(TOLERANCIA_FUTURO))) {
+            throw invalido("La fecha no puede ser futura");
+        }
+    }
+
+    private static double numero(Object v, String campo) {
+        try {
+            return Double.parseDouble(v.toString());
+        } catch (NumberFormatException e) {
+            throw invalido("Valor inválido para " + campo + ": " + v);
+        }
+    }
+
+    private static UUID uuid(String valor) {
+        try {
+            return UUID.fromString(valor);
+        } catch (IllegalArgumentException e) {
+            throw invalido("Identificador inválido: " + valor);
+        }
+    }
+
+    private static ResponseStatusException invalido(String mensaje) {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, mensaje);
+    }
+
+    // ------------------------------------------------------------------ respuestas
+
+    static int edadDias(Lote l, LocalDate hoy) {
+        LocalDate hasta = l.getFechaCierre() != null ? l.getFechaCierre().atZone(AnimalService.ZONA).toLocalDate() : hoy;
+        return l.getEdadIngresoDias()
+                + (int) ChronoUnit.DAYS.between(l.getFechaIngreso().atZone(AnimalService.ZONA).toLocalDate(), hasta);
+    }
+
+    static BigDecimal mortalidadPct(Lote l) {
+        return l.getCantidadInicial() == 0 ? null
+                : BigDecimal.valueOf(l.getMuertes() * 100.0 / l.getCantidadInicial()).setScale(1, RoundingMode.HALF_UP);
+    }
+
+    private static LoteResumen resumen(Lote l, Especie especie, Raza raza, LocalDate hoy) {
+        return new LoteResumen(l.getId(), l.getEstablecimientoId(), l.getCodigo(), l.getEspecieId(),
+                especie == null ? null : especie.getNombre(), RazaDto.de(raza), l.getProposito(), l.getUbicacion(),
+                l.getEstado(), l.getFechaIngreso(), l.getFechaCierre(), edadDias(l, hoy), l.getCantidadInicial(),
+                l.getCantidadActual(), l.getMuertes(), mortalidadPct(l), l.getPesoPromedioKg(), l.getFechaUltimoPeso(),
+                l.enRetiroCarne(hoy) ? l.getRetiroCarneHasta() : null);
+    }
+
+    private LoteDetalle armarDetalle(Lote l) {
+        LocalDate hoy = LocalDate.now(AnimalService.ZONA);
+        List<EventoLote> historial =
+                eventos.findByClienteIdAndLoteIdOrderByFechaDescRegistradoEnDesc(l.getClienteId(), l.getId());
+        Set<String> anulados = ProyeccionLote.anulados(historial);
+        ProyeccionLote.Estado estado = ProyeccionLote.calcular(historial);
+
+        List<EventoLote> vigentes = historial.stream()
+                .filter(e -> e.getTipo() != Tipo.ANULACION && !anulados.contains(e.getId().toString()))
+                .toList();
+        Especie especie = especies.findById(l.getEspecieId()).orElse(null);
+        Raza raza = l.getRazaId() == null ? null : razas.findById(l.getRazaId()).orElse(null);
+
+        List<EventoLoteDto> dtos = historial.stream()
+                .map(e -> new EventoLoteDto(e.getId(), e.getFecha(), e.getTipo(), e.getCantidad(), e.getKg(),
+                        e.getDatos(), e.getObservacion(), anulados.contains(e.getId().toString()), e.getRegistradoEn()))
+                .toList();
+        return new LoteDetalle(resumen(l, especie, raza, hoy), l.getEdadIngresoDias(),
+                indicadores(l, estado, vigentes), dtos);
+    }
+
+    /**
+     * @param vigentes eventos no anulados, del más reciente al más antiguo
+     */
+    static Indicadores indicadores(Lote l, ProyeccionLote.Estado e, List<EventoLote> vigentes) {
+        // Conversión: alimento ÷ carne producida (lo que pesa hoy + lo vendido − lo que pesaba al entrar).
+        BigDecimal conversion = null;
+        if (l.getProposito() != Lote.Proposito.POSTURA && e.pesoPromedioKg() != null && e.pesoIngresoKg() != null
+                && e.alimentoKg().signum() > 0) {
+            BigDecimal producido = e.pesoPromedioKg().multiply(BigDecimal.valueOf(e.actual()))
+                    .add(e.kgVendidos())
+                    .subtract(e.pesoIngresoKg().multiply(BigDecimal.valueOf(e.inicial())));
+            if (producido.signum() > 0) {
+                conversion = e.alimentoKg().divide(producido, 2, RoundingMode.HALF_UP);
+            }
+        }
+
+        // Ganancia diaria: entre las dos últimas pesadas (el ingreso con peso cuenta como la primera).
+        List<EventoLote> pesos = vigentes.stream()
+                .filter(x -> x.getKg() != null && (x.getTipo() == Tipo.PESADA || x.getTipo() == Tipo.INGRESO))
+                .limit(2).toList();
+        BigDecimal gdp = null;
+        if (pesos.size() == 2) {
+            double dias = Duration.between(pesos.get(1).getFecha(), pesos.get(0).getFecha()).toSeconds() / 86_400.0;
+            if (dias >= 1) {
+                gdp = pesos.get(0).getKg().subtract(pesos.get(1).getKg()).multiply(BigDecimal.valueOf(1000))
+                        .divide(BigDecimal.valueOf(Math.round(dias)), 1, RoundingMode.HALF_UP);
+            }
+        }
+
+        // Ventana de 7 días (hasta hoy o hasta el cierre) para postura y consumo.
+        Instant fin = l.getFechaCierre() != null ? l.getFechaCierre() : Instant.now();
+        Instant desde = fin.minus(Duration.ofDays(7));
+        Instant inicioVentana = desde.isBefore(l.getFechaIngreso()) ? l.getFechaIngreso() : desde;
+        long diasVentana = Math.max(1, Math.round(Duration.between(inicioVentana, fin).toSeconds() / 86_400.0));
+        long huevos7 = 0;
+        BigDecimal alimento7 = BigDecimal.ZERO;
+        for (EventoLote x : vigentes) {
+            if (x.getFecha().isBefore(desde)) {
+                break;
+            }
+            if (x.getTipo() == Tipo.PRODUCCION_HUEVOS) {
+                huevos7 += x.getCantidad();
+            } else if (x.getTipo() == Tipo.ALIMENTO) {
+                alimento7 = alimento7.add(x.getKg());
+            }
+        }
+        int animales = e.actual();
+        BigDecimal postura = null;
+        if (l.getProposito() == Lote.Proposito.POSTURA && animales > 0 && huevos7 > 0) {
+            postura = BigDecimal.valueOf(huevos7 * 100.0 / (animales * (double) diasVentana))
+                    .setScale(1, RoundingMode.HALF_UP);
+        }
+        BigDecimal consumo = animales > 0 && alimento7.signum() > 0
+                ? alimento7.multiply(BigDecimal.valueOf(1000))
+                        .divide(BigDecimal.valueOf(animales * diasVentana), 1, RoundingMode.HALF_UP)
+                : null;
+
+        return new Indicadores(mortalidadPct(l), conversion, gdp, postura, e.huevos(),
+                l.getProposito() == Lote.Proposito.POSTURA ? huevos7 : null, e.alimentoKg(), consumo,
+                e.descartes(), e.vendidos(), e.kgVendidos());
+    }
+}
