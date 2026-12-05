@@ -93,6 +93,16 @@ Las fases 1–3 están hechas. La fase 5 se parte en dos: el registro interno de
 
 **Orden confirmado (dic 2026)** para los pedidos de arriba: 1) sanidad + ficha completa ✅, 2) foto y QR ✅, 3) costo y ganancia por animal ✅, 4) peso con la cámara ✅ (se descartó la cinta: el usuario quiere la foto).
 
+### Manejo por lote — hecho
+- **Migración V9**: `lote` (datos del alta + columnas de proyección: `estado`, `cantidad_actual`, `muertes`, `descartes`, `vendidos`, `peso_promedio_kg`, `alimento_kg`, `huevos`, `retiro_carne_hasta`…) y `evento_lote` (hypertable de 3 meses, PK `(id, fecha)`, inmutable: `agro_app` sin `UPDATE`/`DELETE`; `lote` sin `DELETE`). RLS en ambas. Código único por finca (sin distinguir mayúsculas).
+- **Especies**: solo las de `manejo_lote` (porcino, aves y patos). Las de postura (5, 8) admiten POSTURA o LEVANTE; las demás ENGORDE o LEVANTE.
+- **Columnas tipadas** en vez de `datos`: `cantidad` = animales que entran/salen, huevos o tamaño de la muestra pesada; `kg` = peso promedio por animal (INGRESO/PESADA), alimento consumido (ALIMENTO) o peso total vendido (VENTA). `datos` pasa por la lista blanca `LoteService.DATOS_PERMITIDOS`.
+- **Proyección** (`ProyeccionLote`): desde el historial completo, igual que los animales. Una salida que deja saldo negativo → 400; al llegar a 0 el lote queda `CERRADO` (y no acepta más eventos: 409). El INGRESO solo lo crea el alta (idempotente por `id`).
+- **Indicadores** (al leer): mortalidad %; conversión = alimento ÷ (peso promedio × actuales + kg vendidos − peso de ingreso × inicial), no aplica a postura; GDP en g/día entre las dos últimas pesadas (el ingreso con peso cuenta como la primera); % de postura y consumo en g/animal/día sobre los últimos 7 días.
+- **Sanidad**: VACUNACION/TRATAMIENTO llevan `datos.productoId` del botiquín (se lee con `JdbcClient` para no crear un ciclo con `sanidad`); se copian el nombre, `retiroCarneHasta` y `costoUsd` = dosis × costo por unidad. VENTA dentro del retiro → 409.
+- Flutter: `features/lotes/` (lista con el ícono del huevo en la finca, alta, ficha con indicadores e historial, registro por tipo). Lecturas con `api.leer`; alta y eventos con `enviarConCola` (pasando `animalId: lote.id` para reusar los pendientes de la ficha).
+- Pendiente: imputar gastos de finanzas a un lote; costo y ganancia por lote.
+
 ### Trabajo sin conexión — hecho (Flutter)
 - **`core/offline.dart` (`Offline`)**: copia local de lo leído y cola de lo registrado. Almacén intercambiable `AlmacenLocal`: `AlmacenDrift` (SQLite vía `drift_flutter`, **sin generación de código**: dos tablas con SQL a mano en `core/almacen_drift.dart`) en teléfono y escritorio; `AlmacenMemoria` en web y tests.
 - **Lectura**: `api.leer(ruta)` = GET que guarda la respuesta; sin señal devuelve la última copia (por usuario) y la franja avisa "datos de las hh:mm". Usarlo en pantallas de campo; finanzas sigue con `get` (asume conexión).
@@ -221,6 +231,10 @@ Tokens y tema: `frontend/lib/ui/tema.dart`. Antes de crear un color o un radio n
 | GET/POST | `/api/usuarios` | ADMIN — listar / invitar (devuelve `claveTemporal`) |
 | PUT | `/api/usuarios/{id}` | ADMIN — rol, `activo`, `establecimientoIds` |
 | POST | `/api/usuarios/{id}/clave-temporal` | ADMIN — clave olvidada |
+| GET | `/api/establecimientos/{id}/lotes[?incluirCerrados=true]` | acceso al establecimiento |
+| POST | `/api/establecimientos/{id}/lotes` | acceso + escritura; crea el lote y su INGRESO |
+| GET | `/api/lotes/{id}` | ficha del lote: indicadores + historial |
+| POST | `/api/lotes/{id}/eventos` | acceso + escritura; devuelve la ficha recalculada |
 | GET | `/api/establecimientos/{id}/indicadores/peso?periodo=SEMANA\|MES\|ANIO[&rodeoId=][&categoria=VACA…]` | índices de pesaje por periodo |
 
 ### Índices de pesaje
@@ -242,7 +256,6 @@ Tokens y tema: `frontend/lib/ui/tema.dart`. Antes de crear un color o un radio n
 - **Flutter**: detalle del establecimiento (resumen del hato con filtros por categoría, búsqueda), ficha del animal (indicadores: peso, GDP, reproducción; historial con anulación), alta de animal (con creación de rodeo) y registro de eventos por tipo. Las listas largas usan `FilaTranslucida` (sin blur) en vez de `PanelVidrio`.
 
 ### Pendiente / siguiente
-- **Manejo por lote**: `lote` + `evento_lote` (hypertable) para porcinos de levante/engorde, aves y patos.
 - **Venta → guía SIGMAV**: hoy la guía es un texto libre en `datos.guiaMovilizacion`; enlazar con `sanidad.GuiaMovilizacion` cuando exista ese módulo.
 - Paginación del listado de animales cuando un establecimiento supere unos miles de cabezas.
 
