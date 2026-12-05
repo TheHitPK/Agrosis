@@ -9,6 +9,7 @@ import '../economia/rentabilidad_page.dart';
 import '../establecimientos/establecimiento.dart';
 import '../identificacion/foto_animal.dart';
 import '../identificacion/qr_animal.dart';
+import '../lotes/lotes_page.dart';
 import '../sanidad/sanidad_page.dart';
 import 'animal_page.dart';
 import 'indicadores_peso_page.dart';
@@ -42,7 +43,9 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
 
   Future<void> _recargar() async {
     final f = _cargar();
-    setState(() => _carga = f);
+    setState(() {
+      _carga = f;
+    });
     await f.catchError((_) => <Animal>[]);
   }
 
@@ -111,6 +114,13 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
           tooltip: 'Imprimir etiquetas QR',
           icon: const Icon(Icons.print_outlined),
           onPressed: () => imprimirHojaEtiquetas(context, api: widget.sesion.api, finca: widget.establecimiento),
+        ),
+        IconButton(
+          tooltip: 'Lotes: aves, patos y cerdos de engorde',
+          icon: const Icon(Icons.egg_outlined),
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => LotesPage(sesion: widget.sesion, establecimiento: widget.establecimiento),
+          )),
         ),
         IconButton(
           tooltip: 'Sanidad: dosis pendientes, retiros y botiquín',

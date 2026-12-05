@@ -1,0 +1,200 @@
+/// Modelos del manejo por lote (espejo de LoteDtos del backend).
+library;
+
+import 'package:flutter/material.dart';
+
+import '../../ui/componentes.dart';
+import '../produccion/modelos.dart';
+
+const especiePorcino = 2;
+
+/// Especies de postura: sus lotes son de postura o de levante.
+const especiesPostura = {5, 8};
+
+/// "aves" o "cerdos", para los textos.
+String nombreAnimales(int especieId, {int cantidad = 2}) =>
+    especieId == especiePorcino ? (cantidad == 1 ? 'cerdo' : 'cerdos') : (cantidad == 1 ? 'ave' : 'aves');
+
+enum PropositoLote {
+  engorde('ENGORDE', 'Engorde'),
+  levante('LEVANTE', 'Levante'),
+  postura('POSTURA', 'Postura');
+
+  const PropositoLote(this.codigo, this.etiqueta);
+  final String codigo;
+  final String etiqueta;
+
+  static PropositoLote desde(String c) => values.firstWhere((p) => p.codigo == c);
+
+  static List<PropositoLote> para(int especieId) =>
+      especiesPostura.contains(especieId) ? const [postura, levante] : const [engorde, levante];
+}
+
+enum TipoEventoLote {
+  ingreso('INGRESO', 'Ingreso', Icons.login_rounded, usuario: false),
+  mortalidad('MORTALIDAD', 'Mortalidad', Icons.heart_broken_outlined),
+  alimento('ALIMENTO', 'Alimento', Icons.grass_rounded),
+  pesada('PESADA', 'Pesada', Icons.monitor_weight_outlined),
+  produccionHuevos('PRODUCCION_HUEVOS', 'Huevos', Icons.egg_outlined),
+  vacunacion('VACUNACION', 'Vacunación', Icons.vaccines_outlined),
+  tratamiento('TRATAMIENTO', 'Tratamiento', Icons.medication_outlined),
+  venta('VENTA', 'Venta', Icons.sell_outlined),
+  descarte('DESCARTE', 'Descarte', Icons.remove_circle_outline),
+  observacion('OBSERVACION', 'Observación', Icons.notes_rounded),
+  anulacion('ANULACION', 'Anulación', Icons.undo_rounded, usuario: false);
+
+  const TipoEventoLote(this.codigo, this.etiqueta, this.icono, {this.usuario = true});
+  final String codigo;
+  final String etiqueta;
+  final IconData icono;
+
+  /// Lo elige el usuario en el formulario (el ingreso y la anulación no).
+  final bool usuario;
+
+  static TipoEventoLote desde(String c) => values.firstWhere((t) => t.codigo == c);
+
+  bool get esSalida => this == mortalidad || this == descarte || this == venta;
+  bool get aplicaProducto => this == vacunacion || this == tratamiento;
+}
+
+class Lote {
+  Lote.desdeJson(Map<String, dynamic> j)
+      : id = j['id'] as String,
+        codigo = j['codigo'] as String,
+        especieId = (j['especieId'] as num).toInt(),
+        especie = j['especie'] as String? ?? '',
+        raza = j['raza'] == null ? null : Raza.desdeJson(j['raza'] as Map<String, dynamic>),
+        proposito = PropositoLote.desde(j['proposito'] as String),
+        ubicacion = j['ubicacion'] as String?,
+        activo = j['estado'] == 'ACTIVO',
+        fechaIngreso = DateTime.parse(j['fechaIngreso'] as String),
+        fechaCierre = j['fechaCierre'] == null ? null : DateTime.parse(j['fechaCierre'] as String),
+        edadDias = (j['edadDias'] as num).toInt(),
+        cantidadInicial = (j['cantidadInicial'] as num).toInt(),
+        cantidadActual = (j['cantidadActual'] as num).toInt(),
+        muertes = (j['muertes'] as num).toInt(),
+        mortalidadPct = (j['mortalidadPct'] as num?)?.toDouble(),
+        pesoPromedioKg = (j['pesoPromedioKg'] as num?)?.toDouble(),
+        retiroCarneHasta = j['retiroCarneHasta'] == null ? null : DateTime.parse(j['retiroCarneHasta'] as String);
+
+  final String id;
+  final String codigo;
+  final int especieId;
+  final String especie;
+  final Raza? raza;
+  final PropositoLote proposito;
+  final String? ubicacion;
+  final bool activo;
+  final DateTime fechaIngreso;
+  final DateTime? fechaCierre;
+  final int edadDias;
+  final int cantidadInicial;
+  final int cantidadActual;
+  final int muertes;
+  final double? mortalidadPct;
+  final double? pesoPromedioKg;
+  final DateTime? retiroCarneHasta;
+
+  String get animales => nombreAnimales(especieId, cantidad: cantidadActual);
+
+  /// "Pollo de engorde · Engorde · Galpón 1"
+  String get detalle => [especie, proposito.etiqueta, ?ubicacion].join(' · ');
+}
+
+/// "36 días" o "5 semanas" según convenga a la especie.
+String formatearEdadDias(int dias) {
+  if (dias < 7 * 3) return '$dias ${dias == 1 ? 'día' : 'días'}';
+  final semanas = dias ~/ 7;
+  return '$semanas semanas';
+}
+
+class IndicadoresLote {
+  IndicadoresLote.desdeJson(Map<String, dynamic> j)
+      : mortalidadPct = (j['mortalidadPct'] as num?)?.toDouble(),
+        conversion = (j['conversion'] as num?)?.toDouble(),
+        gananciaDiariaG = (j['gananciaDiariaG'] as num?)?.toDouble(),
+        posturaPct = (j['posturaPct'] as num?)?.toDouble(),
+        huevosTotal = (j['huevosTotal'] as num).toInt(),
+        huevos7Dias = (j['huevos7Dias'] as num?)?.toInt(),
+        alimentoKg = (j['alimentoKg'] as num).toDouble(),
+        consumoGDia = (j['consumoGDia'] as num?)?.toDouble(),
+        descartes = (j['descartes'] as num).toInt(),
+        vendidos = (j['vendidos'] as num).toInt(),
+        kgVendidos = (j['kgVendidos'] as num).toDouble();
+
+  final double? mortalidadPct;
+  final double? conversion;
+  final double? gananciaDiariaG;
+  final double? posturaPct;
+  final int huevosTotal;
+  final int? huevos7Dias;
+  final double alimentoKg;
+  final double? consumoGDia;
+  final int descartes;
+  final int vendidos;
+  final double kgVendidos;
+}
+
+class EventoLote {
+  EventoLote.desdeJson(Map<String, dynamic> j)
+      : id = j['id'] as String,
+        fecha = DateTime.parse(j['fecha'] as String),
+        tipo = TipoEventoLote.desde(j['tipo'] as String),
+        cantidad = (j['cantidad'] as num?)?.toInt(),
+        kg = (j['kg'] as num?)?.toDouble(),
+        datos = (j['datos'] as Map<String, dynamic>?) ?? const {},
+        observacion = j['observacion'] as String?,
+        anulado = j['anulado'] as bool? ?? false;
+
+  final String id;
+  final DateTime fecha;
+  final TipoEventoLote tipo;
+  final int? cantidad;
+  final double? kg;
+  final Map<String, dynamic> datos;
+  final String? observacion;
+  final bool anulado;
+
+  /// Resumen en una línea para el historial.
+  String resumen(int especieId) {
+    String n(int c) => '${formatearEntero(c)} ${nombreAnimales(especieId, cantidad: c)}';
+    final partes = <String>[
+      switch (tipo) {
+        TipoEventoLote.ingreso => n(cantidad ?? 0),
+        TipoEventoLote.mortalidad || TipoEventoLote.descarte => n(cantidad ?? 0),
+        TipoEventoLote.venta => n(cantidad ?? 0),
+        TipoEventoLote.produccionHuevos => '${formatearEntero(cantidad ?? 0)} huevos',
+        TipoEventoLote.pesada => 'Promedio ${formatearKg(kg ?? 0)}',
+        TipoEventoLote.alimento => '${formatearNumero(kg ?? 0)} kg',
+        TipoEventoLote.vacunacion || TipoEventoLote.tratamiento => datos['producto']?.toString() ?? '',
+        _ => '',
+      },
+      if (tipo == TipoEventoLote.ingreso && kg != null) 'promedio ${formatearKg(kg!)}',
+      if (tipo == TipoEventoLote.venta && kg != null) '${formatearNumero(kg!)} kg',
+      if (tipo == TipoEventoLote.venta && datos['precioUsd'] != null) 'USD ${datos['precioUsd']}',
+      if (tipo == TipoEventoLote.pesada && cantidad != null) 'muestra de $cantidad',
+      if (tipo == TipoEventoLote.mortalidad && datos['causa'] != null) datos['causa'].toString(),
+      if (tipo == TipoEventoLote.descarte && datos['motivo'] != null) datos['motivo'].toString(),
+      if (tipo == TipoEventoLote.alimento && datos['alimento'] != null) datos['alimento'].toString(),
+      if (tipo == TipoEventoLote.produccionHuevos && datos['rotos'] != null) '${datos['rotos']} rotos',
+      if (tipo == TipoEventoLote.anulacion && datos['motivo'] != null) datos['motivo'].toString(),
+    ];
+    return partes.where((p) => p.isNotEmpty).join(' · ');
+  }
+}
+
+class LoteDetalle {
+  LoteDetalle.desdeJson(Map<String, dynamic> j)
+      : lote = Lote.desdeJson(j['lote'] as Map<String, dynamic>),
+        indicadores = IndicadoresLote.desdeJson(j['indicadores'] as Map<String, dynamic>),
+        eventos = [for (final e in j['eventos'] as List<dynamic>) EventoLote.desdeJson(e as Map<String, dynamic>)];
+
+  final Lote lote;
+  final IndicadoresLote indicadores;
+  final List<EventoLote> eventos;
+}
+
+String formatearEntero(int n) => formatearNumero(n, decimales: 0);
+
+/// Pesos chicos en gramos (pollitos), el resto en kg.
+String formatearKg(double kg) => kg < 1 ? '${formatearNumero(kg * 1000, decimales: 0)} g' : '${formatearNumero(kg, decimales: 2)} kg';
