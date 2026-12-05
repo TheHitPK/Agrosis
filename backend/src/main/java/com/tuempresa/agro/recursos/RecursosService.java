@@ -479,7 +479,7 @@ public class RecursosService {
     private static final Pattern NUMERO = Pattern.compile("\\d+|\\D+");
 
     /** "Potrero 2" antes que "Potrero 10". */
-    static int compararNatural(String a, String b) {
+    public static int compararNatural(String a, String b) {
         Matcher ma = NUMERO.matcher(a.toLowerCase());
         Matcher mb = NUMERO.matcher(b.toLowerCase());
         while (ma.find() && mb.find()) {
