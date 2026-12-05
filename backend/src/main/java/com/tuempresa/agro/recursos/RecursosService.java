@@ -1,0 +1,513 @@
+package com.tuempresa.agro.recursos;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
+import jakarta.persistence.EntityManager;
+
+import org.locationtech.jts.geom.Coordinate;
+import org.locationtech.jts.geom.GeometryFactory;
+import org.locationtech.jts.geom.Point;
+import org.locationtech.jts.geom.Polygon;
+import org.locationtech.jts.geom.PrecisionModel;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import com.tuempresa.agro.establecimiento.AccesoEstablecimiento;
+import com.tuempresa.agro.establecimiento.EstablecimientoRepository;
+import com.tuempresa.agro.produccion.Rodeo;
+import com.tuempresa.agro.produccion.RodeoRepository;
+import com.tuempresa.agro.recursos.RecursosDtos.EstadoFuenteRequest;
+import com.tuempresa.agro.recursos.RecursosDtos.EstadoPotrero;
+import com.tuempresa.agro.recursos.RecursosDtos.FuenteAguaDto;
+import com.tuempresa.agro.recursos.RecursosDtos.FuenteAguaRequest;
+import com.tuempresa.agro.recursos.RecursosDtos.MovimientoRequest;
+import com.tuempresa.agro.recursos.RecursosDtos.Ocupante;
+import com.tuempresa.agro.recursos.RecursosDtos.PanelPastoreo;
+import com.tuempresa.agro.recursos.RecursosDtos.PotreroDetalle;
+import com.tuempresa.agro.recursos.RecursosDtos.PotreroEstado;
+import com.tuempresa.agro.recursos.RecursosDtos.PotreroRequest;
+import com.tuempresa.agro.recursos.RecursosDtos.RegistroDto;
+import com.tuempresa.agro.recursos.RecursosDtos.RodeoUbicacion;
+import com.tuempresa.agro.tenant.UsuarioActual;
+
+/**
+ * Potreros, fuentes de agua y pastoreo. El estado de cada potrero (ocupado,
+ * en descanso, listo) se calcula al leer desde las estadías de los rodeos.
+ */
+@Service
+public class RecursosService {
+
+    static final ZoneId ZONA = ZoneId.of("America/Caracas");
+    private static final GeometryFactory WGS84 = new GeometryFactory(new PrecisionModel(), 4326);
+    private static final Duration TOLERANCIA_FUTURO = Duration.ofMinutes(10);
+    /** Unidad animal: 450 kg de peso vivo. Los animales sin pesar cuentan como una UA. */
+    private static final BigDecimal KG_UA = BigDecimal.valueOf(450);
+
+    private final AccesoEstablecimiento acceso;
+    private final EstablecimientoRepository establecimientos;
+    private final PotreroRepository potreros;
+    private final FuenteAguaRepository fuentes;
+    private final RegistroPastoreoRepository registros;
+    private final RodeoRepository rodeos;
+    private final JdbcClient jdbc;
+    private final EntityManager em;
+
+    public RecursosService(AccesoEstablecimiento acceso, EstablecimientoRepository establecimientos,
+                           PotreroRepository potreros, FuenteAguaRepository fuentes,
+                           RegistroPastoreoRepository registros, RodeoRepository rodeos, JdbcClient jdbc,
+                           EntityManager em) {
+        this.acceso = acceso;
+        this.establecimientos = establecimientos;
+        this.potreros = potreros;
+        this.fuentes = fuentes;
+        this.registros = registros;
+        this.rodeos = rodeos;
+        this.jdbc = jdbc;
+        this.em = em;
+    }
+
+    // ------------------------------------------------------------------ consultas
+
+    @Transactional(readOnly = true)
+    public PanelPastoreo panel(UUID establecimientoId) {
+        UsuarioActual u = acceso.verificarLectura(establecimientoId);
+        return armarPanel(u.clienteId(), establecimientoId);
+    }
+
+    @Transactional(readOnly = true)
+    public PotreroDetalle detalle(UUID potreroId) {
+        UsuarioActual u = UsuarioActual.requerido();
+        Potrero p = potreros.findByIdAndClienteId(potreroId, u.clienteId()).orElseThrow(() -> noEncontrado("Potrero"));
+        acceso.verificarLectura(p.getEstablecimientoId());
+        Contexto ctx = contexto(u.clienteId(), p.getEstablecimientoId());
+        LocalDate hoy = LocalDate.now(ZONA);
+        Map<UUID, String> nombres = ctx.rodeos.values().stream()
+                .collect(Collectors.toMap(Rodeo::getId, Rodeo::getNombre));
+        List<RegistroPastoreo> historial = registros.findByClienteIdAndPotreroIdOrderByEntradaDesc(u.clienteId(), potreroId);
+        List<RegistroDto> dtos = historial.stream().map(r -> new RegistroDto(r.getId(), r.getRodeoId(),
+                nombres.getOrDefault(r.getRodeoId(), "Rodeo"), r.getEntrada(), r.getSalida(),
+                dias(r.getEntrada(), r.getSalida() != null ? fecha(r.getSalida()) : hoy), r.getCabezas(),
+                r.getObservacion(), r.isAnulado(), r.getMotivoAnulacion())).toList();
+        List<FuenteAguaDto> agua = fuentes.findByClienteIdAndEstablecimientoIdOrderByNombre(u.clienteId(),
+                p.getEstablecimientoId()).stream().filter(f -> potreroId.equals(f.getPotreroId()))
+                .map(RecursosService::dto).toList();
+        List<RegistroPastoreo> validos = historial.stream().filter(r -> !r.isAnulado()).toList();
+        return new PotreroDetalle(estado(p, ctx, hoy), dtos, agua, promedioOcupacion(validos), promedioDescanso(validos));
+    }
+
+    // ------------------------------------------------------------------ potreros
+
+    @Transactional
+    public PanelPastoreo crearPotrero(UUID establecimientoId, PotreroRequest r) {
+        UsuarioActual u = acceso.verificarEscritura(establecimientoId);
+        if (r.id() != null && potreros.findByIdAndClienteId(r.id(), u.clienteId()).isPresent()) {
+            return armarPanel(u.clienteId(), establecimientoId); // reintento
+        }
+        Potrero p = new Potrero(r.id() != null ? r.id() : UUID.randomUUID(), u.clienteId(), establecimientoId);
+        aplicar(p, r);
+        em.persist(p);
+        return armarPanel(u.clienteId(), establecimientoId);
+    }
+
+    @Transactional
+    public PanelPastoreo editarPotrero(UUID potreroId, PotreroRequest r) {
+        UsuarioActual u = UsuarioActual.requerido();
+        Potrero p = potreros.findByIdAndClienteId(potreroId, u.clienteId()).orElseThrow(() -> noEncontrado("Potrero"));
+        acceso.verificarEscritura(p.getEstablecimientoId());
+        aplicar(p, r);
+        if (r.activo() != null && r.activo() != p.isActivo()) {
+            if (!r.activo() && registros.abiertos(u.clienteId(), p.getEstablecimientoId()).stream()
+                    .anyMatch(x -> x.getPotreroId().equals(p.getId()))) {
+                throw conflicto("No se puede dar de baja un potrero con animales: mueve primero los rodeos");
+            }
+            p.setActivo(r.activo());
+        }
+        return armarPanel(u.clienteId(), p.getEstablecimientoId());
+    }
+
+    private void aplicar(Potrero p, PotreroRequest r) {
+        String nombre = r.nombre().trim();
+        if (potreros.existeNombre(p.getEstablecimientoId(), nombre, p.getId())) {
+            throw conflicto("Ya existe el potrero " + nombre + " en esta finca");
+        }
+        Polygon poligono = r.vertices() == null ? null : poligono(r.vertices());
+        BigDecimal superficie = poligono != null ? superficie(poligono)
+                : r.superficieHa() != null ? r.superficieHa().setScale(2, RoundingMode.HALF_UP) : null;
+        short descanso = r.descansoObjetivoDias() != null ? r.descansoObjetivoDias().shortValue()
+                : p.getDescansoObjetivoDias();
+        p.actualizar(nombre, poligono, superficie, vacioANull(r.pasto()), descanso, vacioANull(r.observacion()));
+    }
+
+    /** [lat, lng] → polígono WGS84 válido (anillo cerrado, sin bordes cruzados). */
+    static Polygon poligono(List<List<Double>> vertices) {
+        LinkedHashSet<Coordinate> puntos = new LinkedHashSet<>();
+        for (List<Double> v : vertices) {
+            double lat = v.get(0);
+            double lng = v.get(1);
+            if (Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+                throw invalido("Coordenada fuera de rango: " + lat + ", " + lng);
+            }
+            puntos.add(new Coordinate(lng, lat));
+        }
+        if (puntos.size() < 3) {
+            throw invalido("El potrero necesita al menos 3 puntos distintos");
+        }
+        List<Coordinate> anillo = new ArrayList<>(puntos);
+        anillo.add(anillo.getFirst());
+        Polygon p = WGS84.createPolygon(anillo.toArray(Coordinate[]::new));
+        if (!p.isValid() || p.getArea() == 0) {
+            throw invalido("Los bordes del potrero se cruzan: marca los puntos en orden, siguiendo la cerca");
+        }
+        return p;
+    }
+
+    /** Hectáreas sobre el elipsoide (PostGIS geography), no en grados. */
+    private BigDecimal superficie(Polygon p) {
+        BigDecimal ha = jdbc.sql("SELECT round((ST_Area(ST_GeomFromText(:wkt, 4326)::geography) / 10000)::numeric, 2)")
+                .param("wkt", p.toText()).query(BigDecimal.class).single();
+        if (ha.signum() <= 0) {
+            throw invalido("El potrero es demasiado chico (menos de 0,01 ha)");
+        }
+        return ha;
+    }
+
+    // ------------------------------------------------------------------ agua
+
+    @Transactional
+    public PanelPastoreo crearFuente(UUID establecimientoId, FuenteAguaRequest r) {
+        UsuarioActual u = acceso.verificarEscritura(establecimientoId);
+        if (r.id() != null && fuentes.findByIdAndClienteId(r.id(), u.clienteId()).isPresent()) {
+            return armarPanel(u.clienteId(), establecimientoId);
+        }
+        if ((r.latitud() == null) != (r.longitud() == null)) {
+            throw invalido("Latitud y longitud van juntas");
+        }
+        String nombre = r.nombre().trim();
+        if (fuentes.existeNombre(establecimientoId, nombre)) {
+            throw conflicto("Ya existe la fuente de agua " + nombre);
+        }
+        if (r.potreroId() != null) {
+            potreros.findByIdAndClienteId(r.potreroId(), u.clienteId())
+                    .filter(p -> p.getEstablecimientoId().equals(establecimientoId))
+                    .orElseThrow(() -> invalido("El potrero no es de esta finca"));
+        }
+        Point punto = r.latitud() == null ? null : WGS84.createPoint(new Coordinate(r.longitud(), r.latitud()));
+        em.persist(new FuenteAgua(r.id() != null ? r.id() : UUID.randomUUID(), u.clienteId(), establecimientoId,
+                r.potreroId(), nombre, r.tipo(), punto, r.capacidadLitros(), vacioANull(r.observacion())));
+        return armarPanel(u.clienteId(), establecimientoId);
+    }
+
+    @Transactional
+    public PanelPastoreo cambiarEstadoFuente(UUID fuenteId, EstadoFuenteRequest r) {
+        UsuarioActual u = UsuarioActual.requerido();
+        FuenteAgua f = fuentes.findByIdAndClienteId(fuenteId, u.clienteId()).orElseThrow(() -> noEncontrado("Fuente de agua"));
+        acceso.verificarEscritura(f.getEstablecimientoId());
+        f.cambiarEstado(r.estado(), vacioANull(r.observacion()));
+        return armarPanel(u.clienteId(), f.getEstablecimientoId());
+    }
+
+    // ------------------------------------------------------------------ pastoreo
+
+    /**
+     * Mueve un rodeo a un potrero (o lo saca, sin destino). Cierra la estadía
+     * anterior con la misma fecha. Idempotente por id.
+     */
+    @Transactional
+    public PanelPastoreo mover(UUID establecimientoId, MovimientoRequest r) {
+        UsuarioActual u = acceso.verificarEscritura(establecimientoId);
+        UUID cliente = u.clienteId();
+        if (registros.findByIdAndClienteId(r.id(), cliente).isPresent()) {
+            return armarPanel(cliente, establecimientoId);
+        }
+        Rodeo rodeo = rodeos.findByIdAndClienteId(r.rodeoId(), cliente)
+                .filter(x -> x.getEstablecimientoId().equals(establecimientoId))
+                .orElseThrow(() -> noEncontrado("Rodeo"));
+        Instant fecha = r.fecha() != null ? r.fecha() : Instant.now();
+        if (fecha.isAfter(Instant.now().plus(TOLERANCIA_FUTURO))) {
+            throw invalido("La fecha no puede ser futura");
+        }
+        Potrero destino = null;
+        if (r.potreroId() != null) {
+            destino = potreros.findByIdAndClienteId(r.potreroId(), cliente)
+                    .filter(p -> p.getEstablecimientoId().equals(establecimientoId))
+                    .orElseThrow(() -> noEncontrado("Potrero"));
+            if (!destino.isActivo()) {
+                throw conflicto("El potrero " + destino.getNombre() + " está dado de baja");
+            }
+        }
+        Instant ultimo = registros.ultimoMovimiento(cliente, rodeo.getId());
+        if (ultimo != null && fecha.isBefore(ultimo)) {
+            throw conflicto("El rodeo " + rodeo.getNombre() + " ya tiene un movimiento posterior ("
+                    + fecha(ultimo) + "); anúlalo primero");
+        }
+        Optional<RegistroPastoreo> abierto = registros.abiertoDelRodeo(cliente, rodeo.getId());
+        if (abierto.isPresent()) {
+            if (destino != null && abierto.get().getPotreroId().equals(destino.getId())) {
+                throw conflicto("El rodeo " + rodeo.getNombre() + " ya está en " + destino.getNombre());
+            }
+            abierto.get().cerrar(fecha);
+            em.flush(); // antes del INSERT: un rodeo tiene una sola estadía abierta (índice único)
+        }
+        if (destino != null) {
+            int cabezas = contarAnimales(cliente, establecimientoId).getOrDefault(rodeo.getId(), Carga.VACIA).cabezas;
+            em.persist(new RegistroPastoreo(r.id(), cliente, establecimientoId, destino.getId(), rodeo.getId(), fecha,
+                    cabezas, vacioANull(r.observacion()), u.id()));
+        }
+        return armarPanel(cliente, establecimientoId);
+    }
+
+    /**
+     * Anula la estadía actual de un rodeo (cargada por error). Si el rodeo venía
+     * de otro potrero, vuelve a quedar allí.
+     */
+    @Transactional
+    public PanelPastoreo anular(UUID registroId, String motivo) {
+        UsuarioActual u = UsuarioActual.requerido();
+        RegistroPastoreo reg = registros.findByIdAndClienteId(registroId, u.clienteId())
+                .orElseThrow(() -> noEncontrado("Registro de pastoreo"));
+        acceso.verificarEscritura(reg.getEstablecimientoId());
+        if (!reg.isAnulado()) {
+            if (reg.getSalida() != null) {
+                throw conflicto("Solo se puede anular la estadía actual del rodeo");
+            }
+            reg.anular(vacioANull(motivo));
+            em.flush(); // antes de reabrir la anterior (índice único de estadía abierta)
+            registros.cerradosEn(u.clienteId(), reg.getRodeoId(), reg.getEntrada()).forEach(RegistroPastoreo::reabrir);
+        }
+        return armarPanel(u.clienteId(), reg.getEstablecimientoId());
+    }
+
+    // ------------------------------------------------------------------ armado
+
+    /** Datos compartidos para calcular el estado de los potreros de una finca. */
+    private record Contexto(Map<UUID, Rodeo> rodeos, Map<UUID, Carga> cargas, List<RegistroPastoreo> abiertos,
+                            Map<UUID, Instant> ultimaSalida) {
+    }
+
+    private record Carga(int cabezas, BigDecimal ua) {
+        static final Carga VACIA = new Carga(0, BigDecimal.ZERO);
+    }
+
+    private Contexto contexto(UUID cliente, UUID est) {
+        Map<UUID, Rodeo> rds = rodeos.findByClienteIdAndEstablecimientoIdOrderByNombre(cliente, est).stream()
+                .collect(Collectors.toMap(Rodeo::getId, Function.identity(), (a, b) -> a, java.util.LinkedHashMap::new));
+        Map<UUID, Instant> salidas = new HashMap<>();
+        for (Object[] fila : registros.ultimasSalidas(cliente, est)) {
+            salidas.put((UUID) fila[0], (Instant) fila[1]);
+        }
+        return new Contexto(rds, contarAnimales(cliente, est), registros.abiertos(cliente, est), salidas);
+    }
+
+    private Map<UUID, Carga> contarAnimales(UUID cliente, UUID est) {
+        Map<UUID, Carga> m = new HashMap<>();
+        jdbc.sql("""
+                SELECT rodeo_id, count(*) AS cabezas, sum(coalesce(peso_actual_kg, :kgUa)) AS kg
+                FROM animal
+                WHERE cliente_id = :cliente AND establecimiento_id = :est AND estado = 'ACTIVO' AND rodeo_id IS NOT NULL
+                GROUP BY rodeo_id""")
+                .param("kgUa", KG_UA).param("cliente", cliente).param("est", est)
+                .query((rs, i) -> m.put(rs.getObject("rodeo_id", UUID.class), new Carga(rs.getInt("cabezas"),
+                        rs.getBigDecimal("kg").divide(KG_UA, 1, RoundingMode.HALF_UP))))
+                .list();
+        return m;
+    }
+
+    private PanelPastoreo armarPanel(UUID cliente, UUID est) {
+        Contexto ctx = contexto(cliente, est);
+        LocalDate hoy = LocalDate.now(ZONA);
+        List<PotreroEstado> lista = potreros.findByClienteIdAndEstablecimientoIdOrderByNombre(cliente, est).stream()
+                .sorted(Comparator.comparing(Potrero::getNombre, RecursosService::compararNatural))
+                .map(p -> estado(p, ctx, hoy)).toList();
+        List<PotreroEstado> activos = lista.stream().filter(PotreroEstado::activo).toList();
+
+        Map<UUID, RegistroPastoreo> dondeEsta = ctx.abiertos.stream()
+                .collect(Collectors.toMap(RegistroPastoreo::getRodeoId, Function.identity()));
+        List<RodeoUbicacion> ubicaciones = ctx.rodeos.values().stream().filter(Rodeo::isActivo).map(rd -> {
+            Carga c = ctx.cargas.getOrDefault(rd.getId(), Carga.VACIA);
+            RegistroPastoreo reg = dondeEsta.get(rd.getId());
+            return new RodeoUbicacion(rd.getId(), rd.getNombre(), c.cabezas, c.ua,
+                    reg == null ? null : reg.getPotreroId(), reg == null ? null : reg.getId(),
+                    reg == null ? null : reg.getEntrada());
+        }).toList();
+
+        List<FuenteAguaDto> agua = fuentes.findByClienteIdAndEstablecimientoIdOrderByNombre(cliente, est).stream()
+                .map(RecursosService::dto).toList();
+
+        // Centro del mapa: la ubicación de la finca o, si no tiene, el promedio de los potreros.
+        Double lat = null;
+        Double lng = null;
+        Point ubic = establecimientos.findById(est).map(e -> e.getUbicacion()).orElse(null);
+        if (ubic != null) {
+            lat = ubic.getY();
+            lng = ubic.getX();
+        } else {
+            List<PotreroEstado> conMapa = activos.stream().filter(p -> p.centroLat() != null).toList();
+            if (!conMapa.isEmpty()) {
+                lat = conMapa.stream().mapToDouble(PotreroEstado::centroLat).average().orElseThrow();
+                lng = conMapa.stream().mapToDouble(PotreroEstado::centroLng).average().orElseThrow();
+            }
+        }
+        BigDecimal total = activos.stream().map(PotreroEstado::superficieHa).filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        return new PanelPastoreo(lat, lng, total,
+                (int) activos.stream().filter(p -> p.estado() == EstadoPotrero.OCUPADO).count(),
+                (int) activos.stream().filter(p -> p.estado() == EstadoPotrero.LISTO
+                        || p.estado() == EstadoPotrero.SIN_USO).count(),
+                (int) activos.stream().filter(p -> p.estado() == EstadoPotrero.DESCANSO).count(),
+                lista, ubicaciones, agua);
+    }
+
+    private static PotreroEstado estado(Potrero p, Contexto ctx, LocalDate hoy) {
+        List<RegistroPastoreo> aqui = ctx.abiertos.stream().filter(r -> r.getPotreroId().equals(p.getId()))
+                .sorted(Comparator.comparing(RegistroPastoreo::getEntrada)).toList();
+        List<Ocupante> ocupantes = aqui.stream().map(r -> {
+            Carga c = ctx.cargas.getOrDefault(r.getRodeoId(), Carga.VACIA);
+            Rodeo rd = ctx.rodeos.get(r.getRodeoId());
+            return new Ocupante(r.getId(), r.getRodeoId(), rd == null ? "Rodeo" : rd.getNombre(), r.getEntrada(),
+                    c.cabezas, c.ua);
+        }).toList();
+
+        EstadoPotrero estado;
+        Integer diasOcupacion = null;
+        Integer diasDescanso = null;
+        LocalDate listoEl = null;
+        Instant salida = ctx.ultimaSalida.get(p.getId());
+        if (!p.isActivo()) {
+            estado = EstadoPotrero.BAJA;
+        } else if (!aqui.isEmpty()) {
+            estado = EstadoPotrero.OCUPADO;
+            diasOcupacion = dias(aqui.getFirst().getEntrada(), hoy);
+        } else if (salida != null) {
+            diasDescanso = dias(salida, hoy);
+            listoEl = fecha(salida).plusDays(p.getDescansoObjetivoDias());
+            estado = diasDescanso >= p.getDescansoObjetivoDias() ? EstadoPotrero.LISTO : EstadoPotrero.DESCANSO;
+        } else {
+            estado = EstadoPotrero.SIN_USO;
+        }
+
+        BigDecimal carga = null;
+        if (!ocupantes.isEmpty() && p.getSuperficieHa() != null) {
+            BigDecimal ua = ocupantes.stream().map(Ocupante::ua).reduce(BigDecimal.ZERO, BigDecimal::add);
+            carga = ua.divide(p.getSuperficieHa(), 2, RoundingMode.HALF_UP);
+        }
+
+        List<List<Double>> vertices = null;
+        Double cLat = null;
+        Double cLng = null;
+        if (p.getPoligono() != null) {
+            Coordinate[] cs = p.getPoligono().getExteriorRing().getCoordinates();
+            vertices = new ArrayList<>(cs.length - 1);
+            for (int i = 0; i < cs.length - 1; i++) { // sin repetir el primero
+                vertices.add(List.of(cs[i].y, cs[i].x));
+            }
+            Point c = p.getPoligono().getInteriorPoint(); // siempre dentro, aunque tenga forma de L
+            cLat = c.getY();
+            cLng = c.getX();
+        }
+        return new PotreroEstado(p.getId(), p.getNombre(), vertices, cLat, cLng, p.getSuperficieHa(), p.getPasto(),
+                p.getDescansoObjetivoDias(), p.isActivo(), p.getObservacion(), estado, diasOcupacion, diasDescanso,
+                listoEl, carga, ocupantes);
+    }
+
+    // ------------------------------------------------------------------ promedios
+
+    private static Integer promedioOcupacion(List<RegistroPastoreo> regs) {
+        var dias = regs.stream().filter(r -> r.getSalida() != null)
+                .mapToLong(r -> ChronoUnit.DAYS.between(fecha(r.getEntrada()), fecha(r.getSalida()))).toArray();
+        return dias.length == 0 ? null : (int) Math.round(java.util.Arrays.stream(dias).average().orElseThrow());
+    }
+
+    /** Descansos = huecos entre estadías (unidas si se superponen varios rodeos). */
+    private static Integer promedioDescanso(List<RegistroPastoreo> regs) {
+        List<RegistroPastoreo> orden = regs.stream().sorted(Comparator.comparing(RegistroPastoreo::getEntrada)).toList();
+        List<Long> huecos = new ArrayList<>();
+        Instant finTramo = null;
+        boolean abierto = false;
+        for (RegistroPastoreo r : orden) {
+            if (finTramo != null && !abierto && r.getEntrada().isAfter(finTramo)) {
+                huecos.add(ChronoUnit.DAYS.between(fecha(finTramo), fecha(r.getEntrada())));
+            }
+            if (r.getSalida() == null) {
+                abierto = true;
+            } else if (finTramo == null || r.getSalida().isAfter(finTramo)) {
+                finTramo = r.getSalida();
+            }
+        }
+        return huecos.isEmpty() ? null
+                : (int) Math.round(huecos.stream().mapToLong(Long::longValue).average().orElseThrow());
+    }
+
+    // ------------------------------------------------------------------ utilidades
+
+    private static FuenteAguaDto dto(FuenteAgua f) {
+        Point p = f.getUbicacion();
+        return new FuenteAguaDto(f.getId(), f.getNombre(), f.getTipo(), f.getPotreroId(),
+                p == null ? null : p.getY(), p == null ? null : p.getX(), f.getCapacidadLitros(), f.getEstado(),
+                f.getEstadoDesde(), f.getObservacion());
+    }
+
+    private static LocalDate fecha(Instant i) {
+        return LocalDate.ofInstant(i, ZONA);
+    }
+
+    private static int dias(Instant desde, LocalDate hasta) {
+        return (int) Math.max(0, ChronoUnit.DAYS.between(fecha(desde), hasta));
+    }
+
+    private static final Pattern NUMERO = Pattern.compile("\\d+|\\D+");
+
+    /** "Potrero 2" antes que "Potrero 10". */
+    static int compararNatural(String a, String b) {
+        Matcher ma = NUMERO.matcher(a.toLowerCase());
+        Matcher mb = NUMERO.matcher(b.toLowerCase());
+        while (ma.find() && mb.find()) {
+            String x = ma.group();
+            String y = mb.group();
+            int c = Character.isDigit(x.charAt(0)) && Character.isDigit(y.charAt(0))
+                    ? new java.math.BigInteger(x).compareTo(new java.math.BigInteger(y))
+                    : x.compareTo(y);
+            if (c != 0) {
+                return c;
+            }
+        }
+        return Integer.compare(a.length(), b.length());
+    }
+
+    private static String vacioANull(String s) {
+        return s == null || s.isBlank() ? null : s.trim();
+    }
+
+    private static ResponseStatusException invalido(String mensaje) {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, mensaje);
+    }
+
+    private static ResponseStatusException conflicto(String mensaje) {
+        return new ResponseStatusException(HttpStatus.CONFLICT, mensaje);
+    }
+
+    private static ResponseStatusException noEncontrado(String que) {
+        return new ResponseStatusException(HttpStatus.NOT_FOUND, que + " no encontrado");
+    }
+}
