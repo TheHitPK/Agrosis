@@ -33,7 +33,9 @@ class _InicioPageState extends State<InicioPage> {
 
   Future<void> _recargar() async {
     final f = _cargar();
-    setState(() => _carga = f);
+    setState(() {
+      _carga = f;
+    });
     await f.catchError((_) => <Establecimiento>[]);
   }
 

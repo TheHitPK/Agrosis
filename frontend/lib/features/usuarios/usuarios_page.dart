@@ -66,7 +66,9 @@ class _UsuariosPageState extends State<UsuariosPage> {
     );
   }
 
-  void _recargar() => setState(() => _carga = _cargar());
+  void _recargar() => setState(() {
+        _carga = _cargar();
+      });
 
   Future<void> _abrir(List<Establecimiento> fincas, [UsuarioCuenta? u]) async {
     final cambio = await showModalBottomSheet<bool>(
