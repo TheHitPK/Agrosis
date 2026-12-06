@@ -39,6 +39,76 @@ enum Moneda {
 /// Alícuotas de IVA válidas en Venezuela (0 = exento).
 const alicuotasIva = [0, 8, 16, 31];
 
+/// IGTF sobre pagos en divisas (%). Debe coincidir con GastoService.ALICUOTA_IGTF.
+const alicuotaIgtf = 3;
+
+/// A qué se imputa una línea de gasto dentro de su finca.
+enum Destino {
+  rodeo('RODEO', 'Rodeo', Icons.groups_outlined),
+  animal('ANIMAL', 'Animal', Icons.pets_outlined),
+  lote('LOTE', 'Lote', Icons.egg_outlined),
+  activo('ACTIVO', 'Máquina o equipo', Icons.agriculture_outlined);
+
+  const Destino(this.codigo, this.etiqueta, this.icono);
+  final String codigo;
+  final String etiqueta;
+  final IconData icono;
+
+  static Destino? desde(String? c) => c == null ? null : Destino.values.firstWhere((d) => d.codigo == c);
+}
+
+/// Una opción para imputar: el rodeo, animal, lote o activo concreto.
+class OpcionDestino {
+  const OpcionDestino(this.destino, this.id, this.nombre);
+
+  final Destino destino;
+  final String id;
+  final String nombre;
+
+  @override
+  bool operator ==(Object other) => other is OpcionDestino && other.destino == destino && other.id == id;
+
+  @override
+  int get hashCode => Object.hash(destino, id);
+}
+
+/// Línea de gasto imputada a un activo o lote (en su ficha).
+class LineaImputada {
+  LineaImputada.desdeJson(Map<String, dynamic> j)
+      : gastoId = j['gastoId'] as String,
+        fecha = DateTime.parse(j['fecha'] as String),
+        descripcion = j['descripcion'] as String,
+        categoria = CategoriaGasto.desde(j['categoria'] as String),
+        proveedor = j['proveedor'] as String?,
+        montoUsd = (j['montoUsd'] as num).toDouble();
+
+  final String gastoId;
+  final DateTime fecha;
+  final String descripcion;
+  final CategoriaGasto categoria;
+  final String? proveedor;
+  final double montoUsd;
+}
+
+/// Lo gastado en un activo o un lote (solo llega a quien gestiona).
+class GastosImputados {
+  GastosImputados.desdeJson(Map<String, dynamic> j)
+      : totalUsd = (j['totalUsd'] as num).toDouble(),
+        ultimos12MesesUsd = (j['ultimos12MesesUsd'] as num).toDouble(),
+        lineas = j['lineas'] as int,
+        recientes = [
+          for (final l in j['recientes'] as List<dynamic>) LineaImputada.desdeJson(l as Map<String, dynamic>)
+        ];
+
+  static GastosImputados? desdeJsonONull(Object? j) =>
+      j == null ? null : GastosImputados.desdeJson(j as Map<String, dynamic>);
+
+  final double totalUsd;
+  final double ultimos12MesesUsd;
+  final int lineas;
+  final List<LineaImputada> recientes;
+}
+
 class Contacto {
   const Contacto({required this.id, required this.nombre, this.rif, this.telefono});
 
@@ -65,7 +135,10 @@ class ItemGasto {
         precioUnitario = (j['precioUnitario'] as num).toDouble(),
         alicuotaIva = (j['alicuotaIva'] as num).toDouble(),
         monto = (j['monto'] as num).toDouble(),
-        montoUsd = (j['montoUsd'] as num).toDouble();
+        montoUsd = (j['montoUsd'] as num).toDouble(),
+        destino = Destino.desde(j['destino'] as String?),
+        destinoNombre = j['destinoNombre'] as String?,
+        esIgtf = j['esIgtf'] as bool? ?? false;
 
   final String descripcion;
   final CategoriaGasto categoria;
@@ -74,6 +147,9 @@ class ItemGasto {
   final double alicuotaIva;
   final double monto;
   final double montoUsd;
+  final Destino? destino;
+  final String? destinoNombre;
+  final bool esIgtf;
 }
 
 class Gasto {
@@ -91,7 +167,10 @@ class Gasto {
         anulado = j['estado'] == 'ANULADO',
         motivoAnulacion = j['motivoAnulacion'] as String?,
         observacion = j['observacion'] as String?,
-        items = [for (final i in j['items'] as List<dynamic>) ItemGasto.desdeJson(i as Map<String, dynamic>)];
+        items = [for (final i in j['items'] as List<dynamic>) ItemGasto.desdeJson(i as Map<String, dynamic>)],
+        baseIgtf = (j['baseIgtf'] as num?)?.toDouble(),
+        facturaId = j['facturaId'] as String?,
+        facturaTipo = j['facturaTipo'] as String?;
 
   final String id;
   final DateTime fecha;
@@ -107,6 +186,11 @@ class Gasto {
   final String? motivoAnulacion;
   final String? observacion;
   final List<ItemGasto> items;
+  final double? baseIgtf;
+  final String? facturaId;
+  final String? facturaTipo;
+
+  bool get facturaEsPdf => facturaTipo == 'application/pdf';
 
   /// Título legible: proveedor o la primera línea.
   String get titulo => proveedor?.nombre ?? (items.isEmpty ? 'Gasto' : items.first.descripcion);

@@ -8,6 +8,7 @@ import '../../ui/componentes.dart';
 import '../../ui/tarjeta_indicador.dart';
 import '../../ui/tema.dart';
 import '../../ui/vidrio.dart';
+import '../finanzas/imputacion.dart' show TarjetaGastosImputados;
 import '../offline/barra_sincronizacion.dart';
 import '../produccion/modelos.dart' show instanteIso;
 import 'activos_page.dart';
@@ -272,6 +273,10 @@ class _Contenido extends StatelessWidget {
             FilaAlquiler(x, alTocar: () => alAbrirAlquiler(x.id)),
             const SizedBox(height: AgroEspacio.s),
           ],
+        ],
+        if (d.gastos != null) ...[
+          const SizedBox(height: AgroEspacio.l),
+          TarjetaGastosImputados(gastos: d.gastos!, nombre: 'esta máquina'),
         ],
         const SizedBox(height: AgroEspacio.l),
         Text('Bitácora', style: t.titleMedium),

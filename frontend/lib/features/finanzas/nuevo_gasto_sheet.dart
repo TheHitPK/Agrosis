@@ -4,6 +4,8 @@ import '../../core/api.dart';
 import '../../ui/componentes.dart';
 import '../../ui/tema.dart';
 import '../establecimientos/establecimiento.dart';
+import 'factura.dart';
+import 'imputacion.dart';
 import 'modelos.dart';
 
 /// Registro de un gasto (factura de compra). Devuelve el gasto creado o null.
@@ -30,6 +32,9 @@ class _Linea {
   final precio = TextEditingController();
   CategoriaGasto categoria = CategoriaGasto.alimento;
   int iva = 0;
+
+  /// Null = toda la finca.
+  OpcionDestino? destino;
 
   double get monto {
     final c = leerNumero(cantidad.text) ?? 0;
@@ -61,6 +66,7 @@ class _FormularioGastoState extends State<_FormularioGasto> {
   final _control = TextEditingController();
   final _tasa = TextEditingController();
   final _observacion = TextEditingController();
+  final _baseIgtf = TextEditingController();
   final List<_Linea> _lineas = [_Linea()];
 
   DateTime _fecha = DateTime.now();
@@ -68,13 +74,54 @@ class _FormularioGastoState extends State<_FormularioGasto> {
   Moneda _moneda = Moneda.usd;
   Contacto? _proveedor;
   List<Contacto> _proveedores = const [];
+  bool _divisas = false;
+  ArchivoFactura? _factura;
   bool _enviando = false;
   String? _error;
+
+  /// Rodeos, animales, lotes y máquinas de la finca elegida (null = cargando o sin finca).
+  List<OpcionDestino>? _destinos;
 
   @override
   void initState() {
     super.initState();
     _cargar();
+    _cargarDestinos();
+  }
+
+  Future<void> _cargarDestinos() async {
+    final finca = _fincaId;
+    setState(() => _destinos = null);
+    if (finca == null) return;
+    try {
+      final d = await cargarDestinos(widget.api, finca);
+      if (mounted && _fincaId == finca) setState(() => _destinos = d);
+    } on ApiException {
+      // Imputar es opcional: sin la lista, las líneas van a toda la finca.
+      if (mounted && _fincaId == finca) setState(() => _destinos = const []);
+    }
+  }
+
+  void _cambiarFinca(String? id) {
+    setState(() {
+      _fincaId = id;
+      for (final l in _lineas) {
+        l.destino = null; // lo de otra finca no vale
+      }
+    });
+    _cargarDestinos();
+  }
+
+  Future<void> _elegirDestino(_Linea l) async {
+    final opciones = _destinos;
+    if (opciones == null) return;
+    final r = await elegirDestino(context, opciones, l.destino);
+    if (r != null && mounted) setState(() => l.destino = r.valor);
+  }
+
+  Future<void> _adjuntar() async {
+    final f = await elegirFactura(context);
+    if (f != null && mounted) setState(() => _factura = f);
   }
 
   Future<void> _cargar() async {
@@ -96,7 +143,7 @@ class _FormularioGastoState extends State<_FormularioGasto> {
 
   @override
   void dispose() {
-    for (final c in [_numero, _control, _tasa, _observacion]) {
+    for (final c in [_numero, _control, _tasa, _observacion, _baseIgtf]) {
       c.dispose();
     }
     for (final l in _lineas) {
@@ -105,7 +152,14 @@ class _FormularioGastoState extends State<_FormularioGasto> {
     super.dispose();
   }
 
-  double get _total => _lineas.fold(0, (s, l) => s + l.monto);
+  double get _subtotal => _lineas.fold(0, (s, l) => s + l.monto);
+
+  /// IGTF estimado (el que vale lo calcula el servidor).
+  double get _igtf {
+    if (!_divisas) return 0;
+    final base = leerNumero(_baseIgtf.text) ?? _subtotal;
+    return (base * alicuotaIgtf / 100 * 100).roundToDouble() / 100;
+  }
 
   Future<void> _nuevoProveedor() async {
     final creado = await showDialog<Contacto>(context: context, builder: (_) => _DialogoProveedor(api: widget.api));
@@ -132,6 +186,8 @@ class _FormularioGastoState extends State<_FormularioGasto> {
         'moneda': _moneda.codigo,
         if (_moneda == Moneda.ves) 'tasaBcv': leerNumero(_tasa.text),
         'observacion': ?texto(_observacion),
+        'pagoDivisas': _divisas,
+        if (_divisas) 'baseIgtf': ?leerNumero(_baseIgtf.text),
         'items': [
           for (final l in _lineas)
             {
@@ -140,10 +196,25 @@ class _FormularioGastoState extends State<_FormularioGasto> {
               'cantidad': leerNumero(l.cantidad.text),
               'precioUnitario': leerNumero(l.precio.text),
               'alicuotaIva': l.iva,
+              if (l.destino != null) ...{'destino': l.destino!.destino.codigo, 'destinoId': l.destino!.id},
             },
         ],
       });
-      if (mounted) Navigator.of(context).pop(Gasto.desdeJson(r as Map<String, dynamic>));
+      var gasto = Gasto.desdeJson(r as Map<String, dynamic>);
+      final factura = _factura;
+      if (factura != null) {
+        try {
+          gasto = await subirFactura(widget.api, gasto.id, factura);
+        } on ApiException catch (e) {
+          // El gasto ya quedó registrado: se avisa y la factura se puede adjuntar desde el detalle.
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text('El gasto se guardó, pero la factura no se pudo subir: ${e.mensaje}'),
+            ));
+          }
+        }
+      }
+      if (mounted) Navigator.of(context).pop(gasto);
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.mensaje);
     } finally {
@@ -164,7 +235,8 @@ class _FormularioGastoState extends State<_FormularioGasto> {
     final esquema = Theme.of(context).colorScheme;
     const sep = SizedBox(height: AgroEspacio.m);
     final tasa = leerNumero(_tasa.text);
-    final total = _total;
+    final igtf = _igtf;
+    final total = _subtotal + igtf;
 
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
@@ -192,12 +264,12 @@ class _FormularioGastoState extends State<_FormularioGasto> {
                     child: DropdownButtonFormField<String?>(
                       initialValue: _fincaId,
                       isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Imputar a'),
+                      decoration: const InputDecoration(labelText: 'Finca'),
                       items: [
                         const DropdownMenuItem<String?>(value: null, child: Text('General de la empresa')),
                         for (final f in widget.fincas) DropdownMenuItem<String?>(value: f.id, child: Text(f.nombre)),
                       ],
-                      onChanged: (v) => setState(() => _fincaId = v),
+                      onChanged: _cambiarFinca,
                     ),
                   ),
                 ],
@@ -288,6 +360,32 @@ class _FormularioGastoState extends State<_FormularioGasto> {
                   label: const Text('Agregar línea'),
                 ),
               ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Pagado en divisas'),
+                subtitle: const Text('Suma el IGTF ($alicuotaIgtf %) que cobra el proveedor'),
+                value: _divisas,
+                onChanged: (v) => setState(() => _divisas = v),
+              ),
+              if (_divisas)
+                TextFormField(
+                  controller: _baseIgtf,
+                  decoration: InputDecoration(
+                    labelText: 'Monto pagado en divisas (opcional)',
+                    helperText: 'Vacío = todo el total. Si pagaste una parte en bolívares, pon solo lo de divisas.',
+                    helperMaxLines: 2,
+                    prefixText: '${_moneda.simbolo} ',
+                  ),
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  onChanged: (_) => setState(() {}),
+                  validator: (v) {
+                    if ((v ?? '').trim().isEmpty) return null;
+                    final n = leerNumero(v!);
+                    if (n == null || n <= 0) return 'Inválido';
+                    if (n > _subtotal + 0.005) return 'No puede superar el total';
+                    return null;
+                  },
+                ),
               sep,
               TextFormField(
                 controller: _observacion,
@@ -295,6 +393,28 @@ class _FormularioGastoState extends State<_FormularioGasto> {
                 minLines: 1,
                 maxLines: 3,
               ),
+              sep,
+              // Factura escaneada o PDF: se sube después de registrar el gasto.
+              if (_factura == null)
+                OutlinedButton.icon(
+                  onPressed: _enviando ? null : _adjuntar,
+                  icon: const Icon(Icons.attach_file_rounded),
+                  label: const Text('Adjuntar foto o PDF de la factura'),
+                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                )
+              else
+                FilaTranslucida(
+                  child: ListTile(
+                    leading: Icon(_factura!.esPdf ? Icons.picture_as_pdf_outlined : Icons.image_outlined),
+                    title: Text(_factura!.nombre, overflow: TextOverflow.ellipsis),
+                    subtitle: const Text('Se sube al guardar'),
+                    trailing: IconButton(
+                      tooltip: 'Quitar factura',
+                      onPressed: () => setState(() => _factura = null),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ),
+                ),
               sep,
               // Total en vivo (y su equivalente en USD si es en bolívares).
               Container(
@@ -312,6 +432,11 @@ class _FormularioGastoState extends State<_FormularioGasto> {
                       children: [
                         Text('${_moneda.simbolo} ${formatearMonto(total)}',
                             style: t.titleLarge?.copyWith(fontWeight: FontWeight.w600)),
+                        if (igtf > 0)
+                          Text(
+                            'Incluye IGTF ${_moneda.simbolo} ${formatearMonto(igtf)}',
+                            style: t.bodySmall?.copyWith(color: esquema.onSurfaceVariant),
+                          ),
                         if (_moneda == Moneda.ves)
                           Text(
                             tasa == null || tasa <= 0
@@ -415,6 +540,7 @@ class _FormularioGastoState extends State<_FormularioGasto> {
                     width: 104,
                     child: DropdownButtonFormField<int>(
                       initialValue: l.iva,
+                      isExpanded: true,
                       decoration: const InputDecoration(labelText: 'IVA', isDense: true),
                       items: [
                         for (final a in alicuotasIva)
@@ -426,13 +552,25 @@ class _FormularioGastoState extends State<_FormularioGasto> {
                   const SizedBox(width: AgroEspacio.xs),
                 ],
               ),
-              Align(
-                alignment: Alignment.centerRight,
-                child: Padding(
-                  padding: const EdgeInsets.only(right: AgroEspacio.m, top: AgroEspacio.xs),
-                  child: Text('${_moneda.simbolo} ${formatearMonto(l.monto)}',
+              Padding(
+                padding: const EdgeInsets.only(right: AgroEspacio.m, top: AgroEspacio.xs),
+                child: Row(children: [
+                  // Imputar la línea a un rodeo, animal, lote o máquina (solo con finca elegida).
+                  if (_fincaId != null)
+                    Flexible(
+                      child: TextButton.icon(
+                        onPressed: _destinos == null ? null : () => _elegirDestino(l),
+                        icon: Icon(l.destino?.destino.icono ?? Icons.home_work_outlined, size: 18),
+                        label: Text(
+                          l.destino == null ? 'Imputar a: toda la finca' : 'Imputar a: ${l.destino!.nombre}',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  const Spacer(),
+                  Text('${_moneda.simbolo} ${formatearMonto(l.monto)}',
                       style: t.bodyMedium?.copyWith(color: esquema.onSurfaceVariant)),
-                ),
+                ]),
               ),
             ],
           ),

@@ -8,6 +8,7 @@ import '../../ui/componentes.dart';
 import '../../ui/tarjeta_indicador.dart';
 import '../../ui/tema.dart';
 import '../../ui/vidrio.dart';
+import '../finanzas/imputacion.dart' show TarjetaGastosImputados;
 import '../offline/barra_sincronizacion.dart';
 import '../produccion/modelos.dart' show instanteIso;
 import '../sanidad/modelos.dart' show Producto;
@@ -276,6 +277,10 @@ class _Contenido extends StatelessWidget {
         ),
         const SizedBox(height: AgroEspacio.m),
         FilaTarjetas(tarjetas: tarjetas, anchoMinimo: 720),
+        if (d.gastos != null) ...[
+          const SizedBox(height: AgroEspacio.l),
+          TarjetaGastosImputados(gastos: d.gastos!, nombre: 'este lote'),
+        ],
         const SizedBox(height: AgroEspacio.l),
         Text('Historial', style: t.titleMedium),
         const SizedBox(height: AgroEspacio.s),

@@ -4,6 +4,7 @@ library;
 import 'package:flutter/material.dart';
 
 import '../../ui/componentes.dart';
+import '../finanzas/modelos.dart' show GastosImputados;
 
 enum TipoActivo {
   tractor('TRACTOR', 'Tractor', Icons.agriculture_outlined),
@@ -214,11 +215,15 @@ class ActivoDetalle {
         ],
         alquileres = [
           for (final a in j['alquileres'] as List<dynamic>) Alquiler.desdeJson(a as Map<String, dynamic>),
-        ];
+        ],
+        gastos = GastosImputados.desdeJsonONull(j['gastos']);
 
   final Activo activo;
   final List<RegistroActivo> registros;
   final List<Alquiler> alquileres;
+
+  /// Lo imputado en finanzas; null si el usuario no gestiona.
+  final GastosImputados? gastos;
 }
 
 // ---------------------------------------------------------------------------

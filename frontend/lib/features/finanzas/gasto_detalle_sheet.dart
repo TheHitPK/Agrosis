@@ -3,33 +3,61 @@ import 'package:flutter/material.dart';
 import '../../core/api.dart';
 import '../../ui/componentes.dart';
 import '../../ui/tema.dart';
+import 'factura.dart';
 import 'modelos.dart';
 
-/// Detalle de un gasto con la opción de anularlo. Devuelve true si se anuló.
-Future<bool?> mostrarDetalleGasto(BuildContext context, {required ApiClient api, required Gasto gasto}) {
-  return showModalBottomSheet<bool>(
+/// Detalle de un gasto: ver o adjuntar la factura y anularlo.
+/// Devuelve true si el gasto cambió (anulado o con factura nueva).
+Future<bool?> mostrarDetalleGasto(BuildContext context, {required ApiClient api, required Gasto gasto}) async {
+  var cambio = false;
+  final r = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
     showDragHandle: true,
     constraints: const BoxConstraints(maxWidth: 640),
-    builder: (_) => _DetalleGasto(api: api, gasto: gasto),
+    builder: (_) => _DetalleGasto(api: api, gasto: gasto, alCambiar: () => cambio = true),
   );
+  return cambio ? true : r;
 }
 
 class _DetalleGasto extends StatefulWidget {
-  const _DetalleGasto({required this.api, required this.gasto});
+  const _DetalleGasto({required this.api, required this.gasto, required this.alCambiar});
 
   final ApiClient api;
   final Gasto gasto;
+  final VoidCallback alCambiar;
 
   @override
   State<_DetalleGasto> createState() => _DetalleGastoState();
 }
 
 class _DetalleGastoState extends State<_DetalleGasto> {
+  late Gasto _gasto = widget.gasto;
   bool _enviando = false;
   String? _error;
+
+  Future<void> _adjuntar() async {
+    final f = await elegirFactura(context);
+    if (f == null || !mounted) return;
+    setState(() {
+      _enviando = true;
+      _error = null;
+    });
+    try {
+      final g = await subirFactura(widget.api, _gasto.id, f);
+      widget.alCambiar();
+      if (mounted) setState(() => _gasto = g);
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.mensaje);
+    } finally {
+      if (mounted) setState(() => _enviando = false);
+    }
+  }
+
+  void _verFactura() => Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => FacturaPage(api: widget.api, gasto: _gasto)),
+      );
 
   Future<void> _anular() async {
     final motivo = TextEditingController();
@@ -66,7 +94,7 @@ class _DetalleGastoState extends State<_DetalleGasto> {
     }
     setState(() => _enviando = true);
     try {
-      await widget.api.post('/api/finanzas/gastos/${widget.gasto.id}/anular', {'motivo': texto});
+      await widget.api.post('/api/finanzas/gastos/${_gasto.id}/anular', {'motivo': texto});
       if (mounted) Navigator.of(context).pop(true);
     } on ApiException catch (e) {
       if (mounted) {
@@ -80,7 +108,7 @@ class _DetalleGastoState extends State<_DetalleGasto> {
 
   @override
   Widget build(BuildContext context) {
-    final g = widget.gasto;
+    final g = _gasto;
     final t = Theme.of(context).textTheme;
     final esquema = Theme.of(context).colorScheme;
     final simbolo = g.moneda.simbolo;
@@ -127,11 +155,17 @@ class _DetalleGastoState extends State<_DetalleGasto> {
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Text(i.descripcion, style: t.titleSmall),
                         Text(
-                          '${i.categoria.etiqueta} · ${formatearNumero(i.cantidad, decimales: 3)} × '
-                          '$simbolo ${formatearMonto(i.precioUnitario)}'
-                          '${i.alicuotaIva == 0 ? ' · exento' : ' + IVA ${formatearNumero(i.alicuotaIva)} %'}',
+                          i.esIgtf && g.baseIgtf != null
+                              ? 'Sobre $simbolo ${formatearMonto(g.baseIgtf!)} pagados en divisas'
+                              : '${i.categoria.etiqueta} · ${formatearNumero(i.cantidad, decimales: 3)} × '
+                                  '$simbolo ${formatearMonto(i.precioUnitario)}'
+                                  '${i.alicuotaIva == 0 ? ' · exento' : ' + IVA ${formatearNumero(i.alicuotaIva)} %'}',
                           style: t.bodySmall?.copyWith(color: esquema.onSurfaceVariant),
                         ),
+                        if (i.destino != null) ...[
+                          const SizedBox(height: AgroEspacio.xs),
+                          Etiqueta(i.destinoNombre ?? i.destino!.etiqueta, icono: i.destino!.icono),
+                        ],
                       ]),
                     ),
                     Text('$simbolo ${formatearMonto(i.monto)}', style: t.titleSmall),
@@ -149,6 +183,25 @@ class _DetalleGastoState extends State<_DetalleGasto> {
                 Text('USD ${formatearMonto(g.totalUsd)}', style: t.bodySmall?.copyWith(color: esquema.onSurfaceVariant)),
             ]),
           ]),
+          const SizedBox(height: AgroEspacio.l),
+          if (g.facturaId != null)
+            FilledButton.tonalIcon(
+              onPressed: _verFactura,
+              icon: Icon(g.facturaEsPdf ? Icons.picture_as_pdf_outlined : Icons.receipt_long_outlined),
+              label: const Text('Ver factura'),
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+            ),
+          if (!g.anulado) ...[
+            if (g.facturaId != null) const SizedBox(height: AgroEspacio.s),
+            OutlinedButton.icon(
+              onPressed: _enviando ? null : _adjuntar,
+              icon: _enviando
+                  ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.attach_file_rounded),
+              label: Text(g.facturaId == null ? 'Adjuntar foto o PDF de la factura' : 'Cambiar la factura'),
+              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+            ),
+          ],
           if (_error != null) ...[const SizedBox(height: AgroEspacio.m), MensajeError(_error!)],
           if (!g.anulado) ...[
             const SizedBox(height: AgroEspacio.l),
