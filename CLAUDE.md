@@ -100,7 +100,8 @@ Las fases 1–3 están hechas. La fase 5 se parte en dos: el registro interno de
 - **Alquileres**: TOMADO (la finca paga) o DADO (cobra; incluye PASTAJE = ganado ajeno en los potreros). `activoId`/`potreroId` solo en DADO. Devengado: DIA y MES por días o meses **iniciados** desde el inicio hasta hoy o el fin (`fin` = último día incluido) × `cantidad` (cabezas, ha, unidades); FIJO una vez; HORA y HECTAREA = suma de los CARGO (monto = cantidad × tarifa). Saldo = devengado − pagos. Un activo o un potrero entero no se dan dos veces en fechas que se solapan (el pastaje sí comparte potrero) → 409; no se da de baja un activo alquilado.
 - **Acceso**: la bitácora la lleva cualquiera con escritura en la finca (offline, `enviarConCola` con `animalId: activo.id`); alta/edición de activos y todo `AlquileresController` es ADMIN/GERENTE (montos de gestión). La ficha del activo solo trae sus alquileres a ADMIN/GERENTE.
 - Flutter: `features/activos/` (ícono del tractor en la finca; segmento Maquinaria/Alquileres para gestión). Los alquileres asumen conexión, como finanzas; la contraparte es un `contacto` (se puede crear desde la hoja).
-- Pendiente: llevar cobros y pagos de alquileres al balance de finanzas (hoy no suman, para no duplicar si la factura también se carga como gasto), imputar gastos (combustible, repuestos) a un activo, mover un activo de finca, depreciación.
+- La ficha trae `gastos` (lo imputado en finanzas: combustible, repuestos…) para ADMIN/GERENTE.
+- Pendiente: llevar cobros y pagos de alquileres al balance de finanzas (hoy no suman, para no duplicar si la factura también se carga como gasto), mover un activo de finca, depreciación.
 
 ### Potreros, agua y pastoreo — hecho (`recursos`)
 - **Migración V10**: `potrero` (`poligono geometry(Polygon,4326)` con índice GIST y `CHECK ST_IsValid`, `superficie_ha`, `pasto`, `descanso_objetivo_dias`, `activo`), `fuente_agua` (tipo POZO/JAGUEY/LAGUNA/RIO/QUEBRADA/MANANTIAL/TANQUE/BEBEDERO, punto opcional, estado OPERATIVA/BAJA/SECA/DANADA con `estado_desde`) y `registro_pastoreo` (una fila por **estadía** de un rodeo en un potrero; `salida` NULL = sigue ahí). RLS en las tres; sin `DELETE` (baja con `activo`, estadías con `anulado`).
@@ -119,7 +120,8 @@ Las fases 1–3 están hechas. La fase 5 se parte en dos: el registro interno de
 - **Indicadores** (al leer): mortalidad %; conversión = alimento ÷ (peso promedio × actuales + kg vendidos − peso de ingreso × inicial), no aplica a postura; GDP en g/día entre las dos últimas pesadas (el ingreso con peso cuenta como la primera); % de postura y consumo en g/animal/día sobre los últimos 7 días.
 - **Sanidad**: VACUNACION/TRATAMIENTO llevan `datos.productoId` del botiquín (se lee con `JdbcClient` para no crear un ciclo con `sanidad`); se copian el nombre, `retiroCarneHasta` y `costoUsd` = dosis × costo por unidad. VENTA dentro del retiro → 409.
 - Flutter: `features/lotes/` (lista con el ícono del huevo en la finca, alta, ficha con indicadores e historial, registro por tipo). Lecturas con `api.leer`; alta y eventos con `enviarConCola` (pasando `animalId: lote.id` para reusar los pendientes de la ficha).
-- Pendiente: imputar gastos de finanzas a un lote; costo y ganancia por lote.
+- La ficha trae `gastos` (lo imputado al lote en finanzas) para ADMIN/GERENTE.
+- Pendiente: costo y ganancia por lote (gastos imputados + sanidad contra ventas).
 
 ### Trabajo sin conexión — hecho (Flutter)
 - **`core/offline.dart` (`Offline`)**: copia local de lo leído y cola de lo registrado. Almacén intercambiable `AlmacenLocal`: `AlmacenDrift` (SQLite vía `drift_flutter`, **sin generación de código**: dos tablas con SQL a mano en `core/almacen_drift.dart`) en teléfono y escritorio; `AlmacenMemoria` en web y tests.
@@ -155,10 +157,11 @@ Las fases 1–3 están hechas. La fase 5 se parte en dos: el registro interno de
   - Costo = costo inicial + sanidad aplicada (`datos.costoUsd` de las aplicaciones no anuladas) + parte de los gastos de la finca.
   - Los gastos de cada mes se reparten por **días-animal** de ese mes (alta = primer NACIMIENTO/INGRESO, fin = baja u hoy).
   - **No se reparten** las líneas `MEDICAMENTOS` (ya cuentan al aplicarse) ni `COMPRA_ANIMALES` (es el costo inicial), ni los gastos generales sin finca. Gastos de meses sin animales → `gastosSinRepartirUsd`.
+  - **Imputación**: una línea de un animal es toda suya; la de un rodeo se reparte por días-animal solo entre los animales cuyo rodeo **actual** (o el último, si están de baja) es ese; la de un lote no entra al hato; la de un activo sigue siendo gasto de la finca (se reparte entre todos).
   - Valor = precio de la VENTA vigente; muerto = 0; activo = peso actual × precio de su categoría (o GENERAL). Lo que falta va en `avisos`, y esos animales se ordenan al final (su ganancia sale inflada).
 - Endpoints solo ADMIN/GERENTE: `GET /api/establecimientos/{id}/economia`, `GET /api/animales/{id}/economia`, `GET/PUT /api/precios-referencia`. Ojo: el `?` de jsonb choca con los parámetros de `JdbcClient`; usar `->> 'x' IS NOT NULL`.
 - Flutter: `features/economia/` (panel en la ficha, pantalla del hato con el ícono de billetes, precios del kilo).
-- Pendiente: imputar un gasto a un rodeo o animal (hoy todo se reparte en la finca); cambio de finca de un animal.
+- Pendiente: historial de rodeos para repartir lo de un rodeo según dónde estaba cada animal ese mes; cambio de finca de un animal.
 
 ### Foto y QR del arete — hecho
 - **Migración V5**: tabla `archivo` (metadatos, RLS, sin `UPDATE`: otra foto = otro archivo) y `animal.foto_id` (no es proyección; lo cambia `IdentificacionAnimalService`).
@@ -186,9 +189,12 @@ Las fases 1–3 están hechas. La fase 5 se parte en dos: el registro interno de
 - **Ventas**: no hay tabla propia todavía; salen de los eventos `VENTA` de `evento_animal` (`datos.precioUsd`, `comprador`, `guiaMovilizacion`), sin los anulados. La 5b les dará comprobante fiscal.
 - **Acceso**: todo `FinanzasController` es `hasAnyRole('ADMIN','GERENTE')`. Un gasto puede ser "general" (`establecimiento_id` NULL); al filtrar por finca los generales no aparecen.
 - **Compartido**: `reportes.Periodo` (semana/mes/año, rangos) lo usan finanzas e índices de peso; `tenant.Rif.normalizar`.
-- Endpoints: `GET/POST /api/contactos`, `GET/POST /api/finanzas/gastos`, `GET /api/finanzas/gastos/{id}`, `POST /api/finanzas/gastos/{id}/anular`, `GET /api/finanzas/tasa-reciente`, `GET /api/finanzas/ventas`, `GET /api/finanzas/resumen?periodo=&establecimientoId=`.
+- Endpoints: `GET/POST /api/contactos`, `GET/POST /api/finanzas/gastos`, `GET /api/finanzas/gastos/{id}`, `POST /api/finanzas/gastos/{id}/anular`, `POST /api/finanzas/gastos/{id}/factura`, `GET /api/finanzas/tasa-reciente`, `GET /api/finanzas/ventas`, `GET /api/finanzas/resumen?periodo=&establecimientoId=`.
 - Flutter: `features/finanzas/` y navegación inferior Fincas/Finanzas (`features/shell_page.dart`). Números: usar siempre `leerNumero` (acepta "1.500", "0.5" y "1.234,5") y `formatearMonto` para dinero.
-- Pendiente de la 5a: adjuntar foto/PDF de la factura (necesita el mismo almacenamiento de archivos que las fotos de animales), IGTF, gasto imputado a rodeo o animal.
+- **Cabos sueltos de la 5a — hechos (V12)**:
+  - **Imputación por línea**: `item_comprobante.rodeo_id`/`animal_id`/`lote_id`/`activo_id` (como mucho uno; `Destino` en la API con `destino` + `destinoId`). Solo en gastos de una finca y a algo de **esa** finca (si no, 400). `finanzas.ImputacionGastos` valida y resuelve nombres con SQL (no con los servicios de producción/activos, para no crear un ciclo) y arma `GastosImputados` para las fichas del activo y del lote (solo ADMIN/GERENTE; null para el resto).
+  - **IGTF**: `pagoDivisas` + `baseIgtf` opcional (≤ total con IVA; vacío = todo el total). Se agrega una línea `es_igtf` de IMPUESTOS del 3 % (`GastoService.ALICUOTA_IGTF`, igual a `alicuotaIgtf` en la app); así cuenta en todos los reportes sin tocarlos. Si todas las líneas van al mismo destino, el IGTF también. `comprobante.base_igtf` guarda la base.
+  - **Factura**: `POST /api/finanzas/gastos/{id}/factura` (multipart `archivo`): JPG/PNG (con miniatura) o PDF (por los bytes `%PDF-`), ≤ 10 MB; reemplaza la anterior (`comprobante.factura_id`). No en gastos anulados (409). `GET /api/archivos/{id}` de una FACTURA solo para ADMIN/GERENTE (404 al resto). App: `features/finanzas/factura.dart` (cámara, galería o PDF con `file_picker`; visor `PdfPreview` de `printing`).
 
 ## Qué NO hacer
 
