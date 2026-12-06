@@ -21,12 +21,20 @@ class Etiqueta extends StatelessWidget {
         color: c.withValues(alpha: 0.10),
         borderRadius: BorderRadius.circular(999),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icono != null) ...[Icon(icono, size: 14, color: c), const SizedBox(width: 6)],
-          Text(texto, style: Theme.of(context).textTheme.labelMedium?.copyWith(color: c)),
-        ],
+      // Un solo Text: con ancho acotado (p. ej. en un Wrap) el texto largo se corta
+      // con "…" en vez de desbordar; sin límite va a su tamaño natural.
+      child: Text.rich(
+        TextSpan(children: [
+          if (icono != null)
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: Padding(padding: const EdgeInsets.only(right: 6), child: Icon(icono, size: 14, color: c)),
+            ),
+          TextSpan(text: texto),
+        ]),
+        style: Theme.of(context).textTheme.labelMedium?.copyWith(color: c),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
       ),
     );
   }

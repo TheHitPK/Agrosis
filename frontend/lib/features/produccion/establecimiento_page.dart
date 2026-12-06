@@ -5,6 +5,7 @@ import '../../core/sesion.dart';
 import '../../ui/componentes.dart';
 import '../../ui/tema.dart';
 import '../../ui/vidrio.dart';
+import '../activos/activos_page.dart';
 import '../economia/rentabilidad_page.dart';
 import '../establecimientos/establecimiento.dart';
 import '../identificacion/foto_animal.dart';
@@ -121,6 +122,13 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
           icon: const Icon(Icons.fence_rounded),
           onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
             builder: (_) => PotrerosPage(sesion: widget.sesion, establecimiento: widget.establecimiento),
+          )),
+        ),
+        IconButton(
+          tooltip: 'Maquinaria, equipos y alquileres',
+          icon: const Icon(Icons.agriculture_outlined),
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => ActivosPage(sesion: widget.sesion, establecimiento: widget.establecimiento),
           )),
         ),
         IconButton(
