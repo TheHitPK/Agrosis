@@ -82,7 +82,7 @@ Las fases 1–3 están hechas. La fase 5 se parte en dos: el registro interno de
 
 1. **5a — Gastos, compras, ventas y balance** (`finanzas`): proveedores, comprobantes de compra con líneas por categoría (medicamentos, veterinario, alimento, mano de obra…), USD/VES con tasa BCV, listado de ventas de animales y balance mensual. Sin emisión fiscal.
 2. **4 — Sanidad**: tratamientos y vacunas aplicados por animal (dosis, retiro), enlazados con la compra del medicamento; guías SIGMAV.
-3. **Pendientes de la fase 2** (gestión de usuarios, manejo por lote) y **resto de la fase 4** (potreros, agua, pastoreo, activos).
+3. **Pendientes de la fase 2** (gestión de usuarios, manejo por lote) y **resto de la fase 4** (potreros, agua, pastoreo, activos) — hechos (dic 2026).
 4. **5b — Emisión SENIAT** (`EmisorFiscal`): cuando se elija el proveedor de imprenta digital o la máquina fiscal.
 
 **Pedidos del usuario (dic 2026), pendientes de ubicar en el orden:**
@@ -92,6 +92,15 @@ Las fases 1–3 están hechas. La fase 5 se parte en dos: el registro interno de
 - **Peso estimado con la cámara del teléfono**: es visión por computadora (servicio de IA, fase 6). Paso intermedio barato: estimación por perímetro torácico (cinta bovinométrica).
 
 **Orden confirmado (dic 2026)** para los pedidos de arriba: 1) sanidad + ficha completa ✅, 2) foto y QR ✅, 3) costo y ganancia por animal ✅, 4) peso con la cámara ✅ (se descartó la cinta: el usuario quiere la foto).
+
+### Activos y alquileres — hecho (`activos`)
+- **Migración V11**: `activo` (tipo, marca/modelo/serial, `valor_usd`, `medidor` HORAS/KM/NINGUNO con `lectura_inicial`, plan de servicio `servicio_cada` en horas/km y/o `servicio_cada_dias`), `registro_activo` (bitácora: USO, COMBUSTIBLE con `litros`, MANTENIMIENTO, FALLA, REPARACION; id generado por la app), `alquiler` y `movimiento_alquiler` (CARGO/PAGO). RLS en las cuatro; sin `DELETE` (baja con `activo`, el resto con `anulado`).
+- **Al leer** (`ActivoService.calcular`, nada guardado): lectura actual = la más alta registrada (o la inicial); estado EN_REPARACION si la última FALLA no tiene REPARACION ni MANTENIMIENTO posterior; próximo servicio desde el último MANTENIMIENTO (o desde el alta en el sistema), lo que llegue primero; PRONTO = falta ≤ 10 % del intervalo o ≤ 7 días. Uso, litros y consumo (l/h o l/km) de los últimos 30 días.
+- **Horómetro**: una lectura no puede ser menor que una anterior ni mayor que una posterior en fecha → 409. Sin medidor, la lectura se ignora.
+- **Alquileres**: TOMADO (la finca paga) o DADO (cobra; incluye PASTAJE = ganado ajeno en los potreros). `activoId`/`potreroId` solo en DADO. Devengado: DIA y MES por días o meses **iniciados** desde el inicio hasta hoy o el fin (`fin` = último día incluido) × `cantidad` (cabezas, ha, unidades); FIJO una vez; HORA y HECTAREA = suma de los CARGO (monto = cantidad × tarifa). Saldo = devengado − pagos. Un activo o un potrero entero no se dan dos veces en fechas que se solapan (el pastaje sí comparte potrero) → 409; no se da de baja un activo alquilado.
+- **Acceso**: la bitácora la lleva cualquiera con escritura en la finca (offline, `enviarConCola` con `animalId: activo.id`); alta/edición de activos y todo `AlquileresController` es ADMIN/GERENTE (montos de gestión). La ficha del activo solo trae sus alquileres a ADMIN/GERENTE.
+- Flutter: `features/activos/` (ícono del tractor en la finca; segmento Maquinaria/Alquileres para gestión). Los alquileres asumen conexión, como finanzas; la contraparte es un `contacto` (se puede crear desde la hoja).
+- Pendiente: llevar cobros y pagos de alquileres al balance de finanzas (hoy no suman, para no duplicar si la factura también se carga como gasto), imputar gastos (combustible, repuestos) a un activo, mover un activo de finca, depreciación.
 
 ### Potreros, agua y pastoreo — hecho (`recursos`)
 - **Migración V10**: `potrero` (`poligono geometry(Polygon,4326)` con índice GIST y `CHECK ST_IsValid`, `superficie_ha`, `pasto`, `descanso_objetivo_dias`, `activo`), `fuente_agua` (tipo POZO/JAGUEY/LAGUNA/RIO/QUEBRADA/MANANTIAL/TANQUE/BEBEDERO, punto opcional, estado OPERATIVA/BAJA/SECA/DANADA con `estado_desde`) y `registro_pastoreo` (una fila por **estadía** de un rodeo en un potrero; `salida` NULL = sigue ahí). RLS en las tres; sin `DELETE` (baja con `activo`, estadías con `anulado`).
@@ -250,6 +259,12 @@ Tokens y tema: `frontend/lib/ui/tema.dart`. Antes de crear un color o un radio n
 | POST | `/api/establecimientos/{id}/pastoreo/movimientos` | escritura; mueve o saca un rodeo (idempotente) |
 | POST | `/api/pastoreo/{registroId}/anular` | escritura; solo la estadía actual |
 | POST | `/api/establecimientos/{id}/fuentes-agua` · PUT `/api/fuentes-agua/{id}/estado` | escritura |
+| GET/POST | `/api/establecimientos/{id}/activos` | lectura según acceso; crear: ADMIN, GERENTE |
+| GET/PUT | `/api/activos/{id}` | ficha con bitácora; editar o dar de baja: ADMIN, GERENTE |
+| POST | `/api/activos/{id}/registros` · `/api/activos/registros/{id}/anular` | escritura; idempotente por `id` |
+| GET/POST | `/api/establecimientos/{id}/alquileres` | ADMIN, GERENTE — saldos por cobrar/pagar |
+| GET | `/api/alquileres/{id}` · PUT `/api/alquileres/{id}/fin` · POST `/api/alquileres/{id}/anular` | ADMIN, GERENTE |
+| POST | `/api/alquileres/{id}/movimientos` · `/api/alquileres/movimientos/{id}/anular` | ADMIN, GERENTE — cargo o pago |
 | GET | `/api/establecimientos/{id}/indicadores/peso?periodo=SEMANA\|MES\|ANIO[&rodeoId=][&categoria=VACA…]` | índices de pesaje por periodo |
 
 ### Índices de pesaje
