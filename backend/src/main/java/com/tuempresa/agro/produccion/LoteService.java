@@ -25,6 +25,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 import com.tuempresa.agro.config.TenantContext;
 import com.tuempresa.agro.establecimiento.AccesoEstablecimiento;
+import com.tuempresa.agro.finanzas.Destino;
+import com.tuempresa.agro.finanzas.ImputacionGastos;
 import com.tuempresa.agro.produccion.EventoLote.Tipo;
 import com.tuempresa.agro.produccion.LoteDtos.EventoLoteDto;
 import com.tuempresa.agro.produccion.LoteDtos.EventoLoteRequest;
@@ -68,16 +70,19 @@ public class LoteService {
     private final EspecieRepository especies;
     private final RazaRepository razas;
     private final JdbcClient jdbc;
+    private final ImputacionGastos imputacion;
     private final EntityManager em;
 
     public LoteService(AccesoEstablecimiento acceso, LoteRepository lotes, EventoLoteRepository eventos,
-                       EspecieRepository especies, RazaRepository razas, JdbcClient jdbc, EntityManager em) {
+                       EspecieRepository especies, RazaRepository razas, JdbcClient jdbc,
+                       ImputacionGastos imputacion, EntityManager em) {
         this.acceso = acceso;
         this.lotes = lotes;
         this.eventos = eventos;
         this.especies = especies;
         this.razas = razas;
         this.jdbc = jdbc;
+        this.imputacion = imputacion;
         this.em = em;
     }
 
@@ -391,8 +396,11 @@ public class LoteService {
                 .map(e -> new EventoLoteDto(e.getId(), e.getFecha(), e.getTipo(), e.getCantidad(), e.getKg(),
                         e.getDatos(), e.getObservacion(), anulados.contains(e.getId().toString()), e.getRegistradoEn()))
                 .toList();
+        // Los montos son de gestión: solo ADMIN y GERENTE ven lo gastado en el lote.
+        var gastos = UsuarioActual.requerido().gestiona()
+                ? imputacion.de(l.getClienteId(), Destino.LOTE, l.getId()) : null;
         return new LoteDetalle(resumen(l, especie, raza, hoy), l.getEdadIngresoDias(),
-                indicadores(l, estado, vigentes), dtos);
+                indicadores(l, estado, vigentes), dtos, gastos);
     }
 
     /**

@@ -208,23 +208,41 @@ public class EconomiaAnimalService {
                 })
                 .list();
 
-        // Gastos de la finca por mes y categoría.
-        Map<LocalDate, Map<CategoriaGasto, BigDecimal>> gastos = new LinkedHashMap<>();
+        // Gastos de la finca por mes, destino y categoría. Lo imputado a un lote es de ese lote
+        // (cerdos, aves), no del hato; lo imputado a un activo sigue siendo gasto general de la finca.
         jdbc.sql("""
-                SELECT date_trunc('month', c.fecha)::date AS mes, i.categoria, sum(i.monto_usd)
+                SELECT date_trunc('month', c.fecha)::date AS mes, i.categoria, i.rodeo_id, i.animal_id,
+                       sum(i.monto_usd)
                 FROM comprobante c JOIN item_comprobante i ON i.comprobante_id = c.id
                 WHERE c.cliente_id = :c AND c.establecimiento_id = :f
                   AND c.tipo = 'COMPRA' AND c.estado = 'REGISTRADO'
                   AND i.categoria NOT IN ('MEDICAMENTOS', 'COMPRA_ANIMALES')
-                GROUP BY 1, 2
+                  AND i.lote_id IS NULL
+                GROUP BY 1, 2, 3, 4
                 """).param("c", clienteId).param("f", establecimientoId)
-                .query((rs, i) -> gastos.computeIfAbsent(rs.getObject(1, LocalDate.class), k -> new EnumMap<>(
-                        CategoriaGasto.class)).put(CategoriaGasto.valueOf(rs.getString(2)), rs.getBigDecimal(3)))
+                .query((rs, i) -> {
+                    LocalDate mes = rs.getObject(1, LocalDate.class);
+                    CategoriaGasto cat = CategoriaGasto.valueOf(rs.getString(2));
+                    UUID rodeo = rs.getObject(3, UUID.class);
+                    UUID animal = rs.getObject(4, UUID.class);
+                    BigDecimal monto = rs.getBigDecimal(5);
+                    if (animal != null) {
+                        c.directo(animal, cat, monto);
+                    } else {
+                        c.porMes.computeIfAbsent(mes, k -> new LinkedHashMap<>())
+                                .computeIfAbsent(rodeo == null ? FINCA : rodeo, k -> new EnumMap<>(CategoriaGasto.class))
+                                .merge(cat, monto, BigDecimal::add);
+                    }
+                    return mes;
+                })
                 .list();
 
-        c.repartir(gastos);
+        c.repartir();
         return c;
     }
+
+    /** Clave de los gastos de toda la finca (sin rodeo) en {@link Calculo#porMes}. */
+    private static final UUID FINCA = new UUID(0, 0);
 
     /** Estado intermedio del cálculo de una finca. */
     private static final class Calculo {
@@ -236,6 +254,8 @@ public class EconomiaAnimalService {
         final Map<UUID, BigDecimal> venta = new HashMap<>();
         /** Parte de los gastos de cada animal, por categoría (sin redondear). */
         final Map<UUID, Map<CategoriaGasto, BigDecimal>> parte = new HashMap<>();
+        /** Gastos a repartir: mes → rodeo (o {@link #FINCA}) → categoría. */
+        final Map<LocalDate, Map<UUID, Map<CategoriaGasto, BigDecimal>>> porMes = new LinkedHashMap<>();
         BigDecimal sinRepartir = BigDecimal.ZERO;
 
         Calculo(LocalDate hoy, Map<String, BigDecimal> precios) {
@@ -252,30 +272,49 @@ public class EconomiaAnimalService {
             return a.getFechaBaja() != null ? dia(a.getFechaBaja()).plusDays(1) : hoy.plusDays(1);
         }
 
-        void repartir(Map<LocalDate, Map<CategoriaGasto, BigDecimal>> gastosPorMes) {
-            gastosPorMes.forEach((mes, porCategoria) -> {
-                LocalDate finMes = mes.plusMonths(1);
-                Map<UUID, Long> dias = new HashMap<>();
-                long total = 0;
-                for (Animal a : animales) {
-                    long d = solape(desde(a), hastaExcl(a), mes, finMes);
-                    if (d > 0) {
-                        dias.put(a.getId(), d);
-                        total += d;
-                    }
+        /** Gasto imputado a un animal: es todo suyo. */
+        void directo(UUID animalId, CategoriaGasto cat, BigDecimal monto) {
+            if (animales.stream().noneMatch(a -> a.getId().equals(animalId))) {
+                sinRepartir = sinRepartir.add(monto); // ya no está en esta finca
+                return;
+            }
+            parte.computeIfAbsent(animalId, k -> new EnumMap<>(CategoriaGasto.class)).merge(cat, monto, BigDecimal::add);
+        }
+
+        /**
+         * Reparte cada mes por días-animal: lo de la finca entre todo el hato y lo
+         * de un rodeo entre los animales de ese rodeo (su rodeo actual o el último).
+         */
+        void repartir() {
+            porMes.forEach((mes, porDestino) -> porDestino.forEach((destino, porCategoria) ->
+                    repartir(mes, porCategoria, destino.equals(FINCA) ? null : destino)));
+        }
+
+        private void repartir(LocalDate mes, Map<CategoriaGasto, BigDecimal> porCategoria, UUID rodeoId) {
+            LocalDate finMes = mes.plusMonths(1);
+            Map<UUID, Long> dias = new HashMap<>();
+            long total = 0;
+            for (Animal a : animales) {
+                if (rodeoId != null && !rodeoId.equals(a.getRodeoId())) {
+                    continue;
                 }
-                if (total == 0) {
-                    porCategoria.values().forEach(v -> sinRepartir = sinRepartir.add(v));
-                    return;
+                long d = solape(desde(a), hastaExcl(a), mes, finMes);
+                if (d > 0) {
+                    dias.put(a.getId(), d);
+                    total += d;
                 }
-                BigDecimal totalDias = BigDecimal.valueOf(total);
-                for (var e : dias.entrySet()) {
-                    BigDecimal fraccion = BigDecimal.valueOf(e.getValue()).divide(totalDias, 10, RoundingMode.HALF_UP);
-                    Map<CategoriaGasto, BigDecimal> suya =
-                            parte.computeIfAbsent(e.getKey(), k -> new EnumMap<>(CategoriaGasto.class));
-                    porCategoria.forEach((cat, monto) -> suya.merge(cat, monto.multiply(fraccion), BigDecimal::add));
-                }
-            });
+            }
+            if (total == 0) {
+                porCategoria.values().forEach(v -> sinRepartir = sinRepartir.add(v));
+                return;
+            }
+            BigDecimal totalDias = BigDecimal.valueOf(total);
+            for (var e : dias.entrySet()) {
+                BigDecimal fraccion = BigDecimal.valueOf(e.getValue()).divide(totalDias, 10, RoundingMode.HALF_UP);
+                Map<CategoriaGasto, BigDecimal> suya =
+                        parte.computeIfAbsent(e.getKey(), k -> new EnumMap<>(CategoriaGasto.class));
+                porCategoria.forEach((cat, monto) -> suya.merge(cat, monto.multiply(fraccion), BigDecimal::add));
+            }
         }
 
         EconomiaAnimal economia(Animal a, boolean conDesglose) {

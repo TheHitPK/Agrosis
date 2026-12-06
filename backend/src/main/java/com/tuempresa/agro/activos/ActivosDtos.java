@@ -85,7 +85,9 @@ public final class ActivosDtos {
                               String descripcion, boolean anulado, String motivoAnulacion) {
     }
 
-    public record ActivoDetalle(ActivoDto activo, List<RegistroDto> registros, List<AlquilerDto> alquileres) {
+    /** {@code gastos}: lo imputado al activo en finanzas; null si quien pide no gestiona. */
+    public record ActivoDetalle(ActivoDto activo, List<RegistroDto> registros, List<AlquilerDto> alquileres,
+                                com.tuempresa.agro.finanzas.FinanzasDtos.GastosImputados gastos) {
     }
 
     // ------------------------------------------------------------------ alquileres

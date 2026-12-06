@@ -1,5 +1,6 @@
 package com.tuempresa.agro.finanzas;
 
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
@@ -10,6 +11,8 @@ import jakarta.validation.Valid;
 
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -73,6 +76,13 @@ public class FinanzasController {
     @GetMapping("/finanzas/gastos/{id}")
     public GastoDto gasto(@PathVariable UUID id) {
         return gastos.detalle(id);
+    }
+
+    /** Foto (JPG/PNG) o PDF de la factura, hasta 10 MB. Reemplaza la anterior. */
+    @PostMapping(path = "/finanzas/gastos/{id}/factura", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public GastoDto adjuntarFactura(@PathVariable UUID id, @RequestParam("archivo") MultipartFile archivo)
+            throws IOException {
+        return gastos.adjuntarFactura(id, archivo.getBytes());
     }
 
     @PostMapping("/finanzas/gastos/{id}/anular")

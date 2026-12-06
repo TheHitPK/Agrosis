@@ -77,10 +77,51 @@ public class ArchivoService {
         return a;
     }
 
+    /**
+     * Guarda un documento: una foto (JPEG o PNG, con miniatura) o un PDF (sin
+     * miniatura). Para la factura escaneada de un gasto.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Archivo guardarDocumento(UsuarioActual u, UUID establecimientoId, Archivo.Proposito proposito,
+                                    byte[] datos) {
+        if (!esPdf(datos)) {
+            if (datos != null && datos.length > 0 && Imagenes.tipoContenido(datos) == null) {
+                throw invalido("Formato no soportado: sube una foto JPG o PNG, o un PDF");
+            }
+            return guardarImagen(u, establecimientoId, proposito, datos);
+        }
+        if (datos.length > MAX_BYTES) {
+            throw new ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE, "El archivo supera los 10 MB");
+        }
+        UUID id = UUID.randomUUID();
+        String clave = u.clienteId() + "/" + id + ".pdf";
+        almacen.guardar(clave, datos);
+        Archivo a = new Archivo(id, u.clienteId(), establecimientoId, proposito, "application/pdf", datos.length,
+                sha256(datos), clave, null, u.id());
+        em.persist(a);
+        return a;
+    }
+
+    /** Tipo de contenido de varios archivos a la vez (para listados). */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public java.util.Map<UUID, String> tipos(java.util.Collection<UUID> ids) {
+        if (ids.isEmpty()) {
+            return java.util.Map.of();
+        }
+        UUID cliente = TenantContext.clienteRequerido();
+        return archivos.findAllById(ids).stream()
+                .filter(a -> a.getClienteId().equals(cliente))
+                .collect(java.util.stream.Collectors.toMap(Archivo::getId, Archivo::getTipoContenido));
+    }
+
     @Transactional(readOnly = true)
     public Contenido descargar(UUID archivoId, boolean miniatura) {
         Archivo a = archivos.findByIdAndClienteId(archivoId, TenantContext.clienteRequerido())
                 .orElseThrow(ArchivoService::noEncontrado);
+        // Las facturas son de gestión (montos): como el resto de finanzas, solo ADMIN y GERENTE.
+        if (a.getProposito() == Archivo.Proposito.FACTURA && !UsuarioActual.requerido().gestiona()) {
+            throw noEncontrado();
+        }
         if (a.getEstablecimientoId() != null) {
             acceso.verificarLectura(a.getEstablecimientoId());
         }
@@ -89,6 +130,10 @@ public class ArchivoService {
                 .orElseThrow(ArchivoService::noEncontrado);
         return new Contenido(datos, usarMini ? "image/jpeg" : a.getTipoContenido(),
                 usarMini ? null : a.getSha256());
+    }
+
+    static boolean esPdf(byte[] b) {
+        return b != null && b.length >= 5 && b[0] == '%' && b[1] == 'P' && b[2] == 'D' && b[3] == 'F' && b[4] == '-';
     }
 
     private static String sha256(byte[] datos) {

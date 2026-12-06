@@ -27,6 +27,7 @@ public class ArchivoController {
         ArchivoService.Contenido c = archivos.descargar(id, miniatura);
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType(c.tipoContenido()))
+                .header("Content-Disposition", "inline")
                 .cacheControl(CacheControl.maxAge(Duration.ofDays(365)).cachePrivate().immutable())
                 .header("X-Content-Type-Options", "nosniff")
                 .body(c.datos());

@@ -48,7 +48,10 @@ public final class FinanzasDtos {
             @NotNull @Positive @DecimalMax("999999999") BigDecimal cantidad,
             @NotNull @PositiveOrZero @DecimalMax("999999999999") BigDecimal precioUnitario,
             /** 0 (exento), 8, 16 o 31. */
-            BigDecimal alicuotaIva) {
+            BigDecimal alicuotaIva,
+            /** Opcional: rodeo, animal, lote o activo de la misma finca. */
+            Destino destino,
+            UUID destinoId) {
     }
 
     public record GastoRequest(
@@ -62,7 +65,11 @@ public final class FinanzasDtos {
             /** Bs por USD; obligatoria si la moneda es VES. */
             @Positive BigDecimal tasaBcv,
             @NotEmpty @Size(max = 50) List<@Valid ItemRequest> items,
-            @Size(max = 2000) String observacion) {
+            @Size(max = 2000) String observacion,
+            /** Pagado en divisas: se agrega la línea de IGTF (3 %). */
+            Boolean pagoDivisas,
+            /** Parte pagada en divisas (moneda del comprobante); null = todo el total. */
+            @Positive @DecimalMax("999999999999") BigDecimal baseIgtf) {
     }
 
     public record AnularRequest(@NotBlank @Size(max = 500) String motivo) {
@@ -70,11 +77,24 @@ public final class FinanzasDtos {
 
     public record ItemDto(int linea, String descripcion, CategoriaGasto categoria, String categoriaEtiqueta,
                           BigDecimal cantidad, BigDecimal precioUnitario, BigDecimal alicuotaIva, BigDecimal monto,
-                          BigDecimal montoUsd) {
-        static ItemDto de(ItemComprobante i) {
+                          BigDecimal montoUsd, Destino destino, UUID destinoId, String destinoNombre,
+                          boolean esIgtf) {
+        static ItemDto de(ItemComprobante i, Map<UUID, String> nombresDestino) {
             return new ItemDto(i.getLinea(), i.getDescripcion(), i.getCategoria(), i.getCategoria().etiqueta(),
-                    i.getCantidad(), i.getPrecioUnitario(), i.getAlicuotaIva(), i.getMonto(), i.getMontoUsd());
+                    i.getCantidad(), i.getPrecioUnitario(), i.getAlicuotaIva(), i.getMonto(), i.getMontoUsd(),
+                    i.getDestino(), i.getDestinoId(),
+                    i.getDestinoId() == null ? null : nombresDestino.get(i.getDestinoId()), i.isEsIgtf());
         }
+    }
+
+    /** Línea de gasto imputada a un activo o a un lote, para su ficha. */
+    public record LineaImputada(UUID gastoId, LocalDate fecha, String descripcion, CategoriaGasto categoria,
+                                String categoriaEtiqueta, String proveedor, BigDecimal montoUsd) {
+    }
+
+    /** Lo gastado en un activo o lote: total y las líneas más recientes. */
+    public record GastosImputados(BigDecimal totalUsd, BigDecimal ultimos12MesesUsd, int lineas,
+                                  List<LineaImputada> recientes) {
     }
 
     public record GastoDto(
@@ -93,7 +113,11 @@ public final class FinanzasDtos {
             String motivoAnulacion,
             String observacion,
             Instant creadoEn,
-            List<ItemDto> items) {
+            List<ItemDto> items,
+            BigDecimal baseIgtf,
+            /** Foto o PDF de la factura: GET /api/archivos/{facturaId}. */
+            UUID facturaId,
+            String facturaTipo) {
     }
 
     // ---------- Ventas (desde los eventos VENTA de producción) ----------

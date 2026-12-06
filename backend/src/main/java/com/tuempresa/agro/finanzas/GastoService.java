@@ -1,6 +1,7 @@
 package com.tuempresa.agro.finanzas;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +16,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.tuempresa.agro.archivos.Archivo;
+import com.tuempresa.agro.archivos.ArchivoService;
 import com.tuempresa.agro.establecimiento.AccesoEstablecimiento;
 import com.tuempresa.agro.establecimiento.Establecimiento;
 import com.tuempresa.agro.establecimiento.EstablecimientoRepository;
@@ -34,19 +37,27 @@ public class GastoService {
 
     private static final Set<BigDecimal> ALICUOTAS = Set.of(
             BigDecimal.ZERO, BigDecimal.valueOf(8), BigDecimal.valueOf(16), BigDecimal.valueOf(31));
+    /** Alícuota vigente del IGTF sobre pagos en divisas (%). */
+    static final BigDecimal ALICUOTA_IGTF = BigDecimal.valueOf(3);
+    private static final BigDecimal CIEN = BigDecimal.valueOf(100);
 
     private final ComprobanteRepository comprobantes;
     private final ContactoRepository contactos;
     private final EstablecimientoRepository establecimientos;
     private final AccesoEstablecimiento acceso;
+    private final ImputacionGastos imputacion;
+    private final ArchivoService archivos;
     private final EntityManager em;
 
     public GastoService(ComprobanteRepository comprobantes, ContactoRepository contactos,
-                        EstablecimientoRepository establecimientos, AccesoEstablecimiento acceso, EntityManager em) {
+                        EstablecimientoRepository establecimientos, AccesoEstablecimiento acceso,
+                        ImputacionGastos imputacion, ArchivoService archivos, EntityManager em) {
         this.comprobantes = comprobantes;
         this.contactos = contactos;
         this.establecimientos = establecimientos;
         this.acceso = acceso;
+        this.imputacion = imputacion;
+        this.archivos = archivos;
         this.em = em;
     }
 
@@ -108,13 +119,75 @@ public class GastoService {
             if (ALICUOTAS.stream().noneMatch(a -> a.compareTo(iva) == 0)) {
                 throw invalido("Alícuota de IVA inválida: " + i.alicuotaIva() + " (use 0, 8, 16 o 31)");
             }
+            validarDestino(u, r.establecimientoId(), i);
             c.agregar(new ItemComprobante(c, linea++, i.descripcion().trim(), i.categoria(), i.cantidad(),
-                    i.precioUnitario(), iva));
+                    i.precioUnitario(), iva, i.destino(), i.destinoId(), false));
         }
+        agregarIgtf(c, r, linea);
         em.persist(c);
         em.flush(); // asigna creado_en y valida restricciones antes de responder
         em.refresh(c);
-        return dto(c, nombresEstablecimientos(u.clienteId()));
+        return dto(c, u.clienteId());
+    }
+
+    /**
+     * IGTF: 3 % sobre lo pagado en divisas (por defecto, el total de la factura
+     * con IVA). Va como una línea más de IMPUESTOS, así cuenta en todos los
+     * reportes; si todas las líneas van al mismo destino, el IGTF también.
+     */
+    private void agregarIgtf(Comprobante c, GastoRequest r, int linea) {
+        if (!Boolean.TRUE.equals(r.pagoDivisas())) {
+            if (r.baseIgtf() != null) {
+                throw invalido("La base del IGTF solo aplica a un pago en divisas");
+            }
+            return;
+        }
+        BigDecimal subtotal = c.getTotal();
+        BigDecimal base = r.baseIgtf() != null ? r.baseIgtf().setScale(2, RoundingMode.HALF_UP) : subtotal;
+        if (base.compareTo(subtotal) > 0) {
+            throw invalido("Lo pagado en divisas no puede superar el total de la factura");
+        }
+        BigDecimal igtf = base.multiply(ALICUOTA_IGTF).divide(CIEN, 2, RoundingMode.HALF_UP);
+        if (igtf.signum() == 0) {
+            return;
+        }
+        ItemComprobante primera = c.getItems().getFirst();
+        boolean mismo = primera.getDestino() != null && c.getItems().stream()
+                .allMatch(i -> i.getDestino() == primera.getDestino() && primera.getDestinoId().equals(i.getDestinoId()));
+        c.fijarBaseIgtf(base);
+        c.agregar(new ItemComprobante(c, linea, "IGTF " + ALICUOTA_IGTF.toPlainString() + " %",
+                CategoriaGasto.IMPUESTOS, BigDecimal.ONE, igtf, BigDecimal.ZERO,
+                mismo ? primera.getDestino() : null, mismo ? primera.getDestinoId() : null, true));
+    }
+
+    private void validarDestino(UsuarioActual u, UUID establecimientoId, ItemRequest i) {
+        if (i.destino() == null && i.destinoId() == null) {
+            return;
+        }
+        if (i.destino() == null || i.destinoId() == null) {
+            throw invalido("Indica a qué se imputa la línea «" + i.descripcion().trim() + "» (tipo e id)");
+        }
+        if (establecimientoId == null) {
+            throw invalido("Para imputar una línea a un rodeo, animal, lote o máquina, el gasto tiene que ser de una finca");
+        }
+        UUID finca = imputacion.establecimientoDe(u.clienteId(), i.destino(), i.destinoId()).orElse(null);
+        if (!establecimientoId.equals(finca)) {
+            throw invalido("«" + i.descripcion().trim() + "» se imputa a algo que no es de la finca del gasto");
+        }
+    }
+
+    /** Foto o PDF de la factura; reemplaza a la anterior. */
+    @Transactional
+    public GastoDto adjuntarFactura(UUID id, byte[] datos) {
+        UsuarioActual u = UsuarioActual.requerido();
+        Comprobante c = buscar(id, u);
+        if (c.getEstado() == Comprobante.Estado.ANULADO) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "El gasto está anulado");
+        }
+        Archivo a = archivos.guardarDocumento(u, c.getEstablecimientoId(), Archivo.Proposito.FACTURA, datos);
+        c.adjuntarFactura(a.getId());
+        em.flush();
+        return dto(c, u.clienteId());
     }
 
     @Transactional(readOnly = true)
@@ -128,14 +201,13 @@ public class GastoService {
         List<Comprobante> lista = establecimientoId == null
                 ? comprobantes.compras(u.clienteId(), inicio, fin)
                 : comprobantes.comprasDe(u.clienteId(), inicio, fin, establecimientoId);
-        Map<UUID, String> nombres = nombresEstablecimientos(u.clienteId());
-        return lista.stream().map(c -> dto(c, nombres)).toList();
+        return dtos(lista, u.clienteId());
     }
 
     @Transactional(readOnly = true)
     public GastoDto detalle(UUID id) {
         UsuarioActual u = UsuarioActual.requerido();
-        return dto(buscar(id, u), nombresEstablecimientos(u.clienteId()));
+        return dto(buscar(id, u), u.clienteId());
     }
 
     @Transactional
@@ -146,7 +218,7 @@ public class GastoService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "El gasto ya está anulado");
         }
         c.anular(motivo.trim());
-        return dto(c, nombresEstablecimientos(u.clienteId()));
+        return dto(c, u.clienteId());
     }
 
     @Transactional(readOnly = true)
@@ -167,12 +239,25 @@ public class GastoService {
                 .collect(Collectors.toMap(Establecimiento::getId, Establecimiento::getNombre));
     }
 
-    static GastoDto dto(Comprobante c, Map<UUID, String> nombres) {
-        return new GastoDto(c.getId(), c.getFecha(), c.getEstablecimientoId(),
-                c.getEstablecimientoId() == null ? null : nombres.get(c.getEstablecimientoId()),
+    private GastoDto dto(Comprobante c, UUID clienteId) {
+        return dtos(List.of(c), clienteId).getFirst();
+    }
+
+    /** Arma varios DTO resolviendo de una vez los nombres de fincas y destinos y el tipo de cada factura. */
+    private List<GastoDto> dtos(List<Comprobante> lista, UUID clienteId) {
+        Map<UUID, String> fincas = nombresEstablecimientos(clienteId);
+        Map<UUID, String> destinos = imputacion.nombres(clienteId,
+                lista.stream().flatMap(c -> c.getItems().stream()).toList());
+        Map<UUID, String> tipos = archivos.tipos(
+                lista.stream().map(Comprobante::getFacturaId).filter(java.util.Objects::nonNull).toList());
+        return lista.stream().map(c -> new GastoDto(c.getId(), c.getFecha(), c.getEstablecimientoId(),
+                c.getEstablecimientoId() == null ? null : fincas.get(c.getEstablecimientoId()),
                 ContactoDto.de(c.getContacto()), c.getNumeroDocumento(), c.getNumeroControl(), c.getMoneda(),
                 c.getTasaBcv(), c.getTotal(), c.getTotalUsd(), c.getEstado(), c.getMotivoAnulacion(),
-                c.getObservacion(), c.getCreadoEn(), c.getItems().stream().map(ItemDto::de).toList());
+                c.getObservacion(), c.getCreadoEn(),
+                c.getItems().stream().map(i -> ItemDto.de(i, destinos)).toList(),
+                c.getBaseIgtf(), c.getFacturaId(), c.getFacturaId() == null ? null : tipos.get(c.getFacturaId())))
+                .toList();
     }
 
     private static String vacioANull(String s) {

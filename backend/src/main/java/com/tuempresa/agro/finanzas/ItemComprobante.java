@@ -62,6 +62,21 @@ public class ItemComprobante {
     @Column(name = "monto_usd", nullable = false, precision = 14, scale = 2)
     private BigDecimal montoUsd;
 
+    @Column(name = "rodeo_id")
+    private UUID rodeoId;
+
+    @Column(name = "animal_id")
+    private UUID animalId;
+
+    @Column(name = "lote_id")
+    private UUID loteId;
+
+    @Column(name = "activo_id")
+    private UUID activoId;
+
+    @Column(name = "es_igtf", nullable = false)
+    private boolean esIgtf;
+
     protected ItemComprobante() {
     }
 
@@ -70,7 +85,17 @@ public class ItemComprobante {
      * (si la moneda es VES, dividiendo por la tasa BCV del comprobante).
      */
     ItemComprobante(Comprobante c, int linea, String descripcion, CategoriaGasto categoria, BigDecimal cantidad,
-                    BigDecimal precioUnitario, BigDecimal alicuotaIva) {
+                    BigDecimal precioUnitario, BigDecimal alicuotaIva, Destino destino, UUID destinoId,
+                    boolean esIgtf) {
+        if (destino != null) {
+            switch (destino) {
+                case RODEO -> this.rodeoId = destinoId;
+                case ANIMAL -> this.animalId = destinoId;
+                case LOTE -> this.loteId = destinoId;
+                case ACTIVO -> this.activoId = destinoId;
+            }
+        }
+        this.esIgtf = esIgtf;
         this.comprobante = c;
         this.clienteId = c.getClienteId();
         this.linea = (short) linea;
@@ -95,4 +120,15 @@ public class ItemComprobante {
     public BigDecimal getAlicuotaIva() { return alicuotaIva; }
     public BigDecimal getMonto() { return monto; }
     public BigDecimal getMontoUsd() { return montoUsd; }
+    public boolean isEsIgtf() { return esIgtf; }
+
+    /** A qué está imputada la línea (null = a la finca). */
+    public Destino getDestino() {
+        return rodeoId != null ? Destino.RODEO : animalId != null ? Destino.ANIMAL
+                : loteId != null ? Destino.LOTE : activoId != null ? Destino.ACTIVO : null;
+    }
+
+    public UUID getDestinoId() {
+        return rodeoId != null ? rodeoId : animalId != null ? animalId : loteId != null ? loteId : activoId;
+    }
 }

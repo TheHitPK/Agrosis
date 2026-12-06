@@ -27,4 +27,9 @@ public record UsuarioActual(UUID id, UUID clienteId, Usuario.Rol rol) {
     public boolean puedeEscribir() {
         return rol != Usuario.Rol.CONSULTA;
     }
+
+    /** ADMIN o GERENTE: ven montos de gestión (finanzas, alquileres, facturas). */
+    public boolean gestiona() {
+        return rol == Usuario.Rol.ADMIN || rol == Usuario.Rol.GERENTE;
+    }
 }

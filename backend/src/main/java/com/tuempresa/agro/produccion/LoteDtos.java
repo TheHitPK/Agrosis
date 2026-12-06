@@ -109,6 +109,8 @@ public final class LoteDtos {
             LoteResumen lote,
             int edadIngresoDias,
             Indicadores indicadores,
-            List<EventoLoteDto> eventos) {
+            List<EventoLoteDto> eventos,
+            /** Lo imputado al lote en finanzas; null si quien pide no gestiona. */
+            com.tuempresa.agro.finanzas.FinanzasDtos.GastosImputados gastos) {
     }
 }

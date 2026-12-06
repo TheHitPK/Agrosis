@@ -94,6 +94,14 @@ public class Comprobante {
     @Column(name = "creado_en", nullable = false, insertable = false, updatable = false)
     private Instant creadoEn;
 
+    /** Monto pagado en divisas sobre el que se calculó el IGTF (null = sin IGTF). */
+    @Column(name = "base_igtf", precision = 14, scale = 2, updatable = false)
+    private BigDecimal baseIgtf;
+
+    /** Foto o PDF de la factura. */
+    @Column(name = "factura_id")
+    private UUID facturaId;
+
     @OneToMany(mappedBy = "comprobante", cascade = CascadeType.PERSIST, orphanRemoval = false)
     @OrderBy("linea")
     private List<ItemComprobante> items = new ArrayList<>();
@@ -130,6 +138,18 @@ public class Comprobante {
         this.estado = Estado.ANULADO;
         this.motivoAnulacion = motivo;
     }
+
+    /** Solo antes de persistir. */
+    void fijarBaseIgtf(BigDecimal base) {
+        this.baseIgtf = base;
+    }
+
+    void adjuntarFactura(UUID archivoId) {
+        this.facturaId = archivoId;
+    }
+
+    public BigDecimal getBaseIgtf() { return baseIgtf; }
+    public UUID getFacturaId() { return facturaId; }
 
     public UUID getId() { return id; }
     public UUID getClienteId() { return clienteId; }

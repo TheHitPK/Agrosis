@@ -27,8 +27,9 @@ import com.tuempresa.agro.activos.ActivosDtos.PanelActivos;
 import com.tuempresa.agro.activos.ActivosDtos.RegistroDto;
 import com.tuempresa.agro.activos.ActivosDtos.RegistroRequest;
 import com.tuempresa.agro.establecimiento.AccesoEstablecimiento;
+import com.tuempresa.agro.finanzas.Destino;
+import com.tuempresa.agro.finanzas.ImputacionGastos;
 import com.tuempresa.agro.recursos.RecursosService;
-import com.tuempresa.agro.tenant.Usuario;
 import com.tuempresa.agro.tenant.UsuarioActual;
 
 /**
@@ -46,14 +47,16 @@ public class ActivoService {
     private final ActivoRepository activos;
     private final RegistroActivoRepository registros;
     private final AlquilerService alquileres;
+    private final ImputacionGastos imputacion;
     private final EntityManager em;
 
     public ActivoService(AccesoEstablecimiento acceso, ActivoRepository activos, RegistroActivoRepository registros,
-                         AlquilerService alquileres, EntityManager em) {
+                         AlquilerService alquileres, ImputacionGastos imputacion, EntityManager em) {
         this.acceso = acceso;
         this.activos = activos;
         this.registros = registros;
         this.alquileres = alquileres;
+        this.imputacion = imputacion;
         this.em = em;
     }
 
@@ -230,10 +233,11 @@ public class ActivoService {
         ActivoDto dto = calcular(a, regs, LocalDate.now(AlquilerService.ZONA), alquilado);
         List<RegistroDto> bitacora = regs.stream().map(r -> new RegistroDto(r.getId(), r.getTipo(), r.getFecha(),
                 r.getLectura(), r.getLitros(), r.getDescripcion(), r.isAnulado(), r.getMotivoAnulacion())).toList();
-        // Los montos de los alquileres son de gestión: solo ADMIN y GERENTE.
-        boolean gestion = u.rol() == Usuario.Rol.ADMIN || u.rol() == Usuario.Rol.GERENTE;
+        // Los montos (alquileres, gastos) son de gestión: solo ADMIN y GERENTE.
+        boolean gestion = u.gestiona();
         List<AlquilerDto> alq = gestion ? alquileres.deActivo(u.clienteId(), a) : List.of();
-        return new ActivoDetalle(dto, bitacora, alq);
+        return new ActivoDetalle(dto, bitacora, alq,
+                gestion ? imputacion.de(u.clienteId(), Destino.ACTIVO, a.getId()) : null);
     }
 
     ActivoDto calcular(Activo a, List<RegistroActivo> todos, LocalDate hoy, Alquiler alquilado) {
