@@ -65,6 +65,23 @@ public class ImputacionGastos {
         return nombres;
     }
 
+    /** Total imputado a un destino por categoría (gastos vigentes, en USD). */
+    @Transactional(readOnly = true)
+    public Map<CategoriaGasto, BigDecimal> totalesPorCategoria(UUID clienteId, Destino d, UUID id) {
+        Map<CategoriaGasto, BigDecimal> totales = new EnumMap<>(CategoriaGasto.class);
+        jdbc.sql("""
+                SELECT i.categoria, SUM(i.monto_usd)
+                FROM item_comprobante i
+                JOIN comprobante c ON c.id = i.comprobante_id AND c.cliente_id = i.cliente_id
+                WHERE i.cliente_id = :c AND i.%s = :id AND c.estado = 'REGISTRADO'
+                GROUP BY i.categoria
+                """.formatted(d.columna))
+                .param("c", clienteId).param("id", id)
+                .query((rs, i) -> totales.put(CategoriaGasto.valueOf(rs.getString(1)), rs.getBigDecimal(2)))
+                .list();
+        return totales;
+    }
+
     /** Lo gastado en un activo o un lote (gastos vigentes). Solo para quien gestiona: lo decide quien llama. */
     @Transactional(readOnly = true)
     public GastosImputados de(UUID clienteId, Destino d, UUID id) {

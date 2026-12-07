@@ -111,6 +111,39 @@ public final class LoteDtos {
             Indicadores indicadores,
             List<EventoLoteDto> eventos,
             /** Lo imputado al lote en finanzas; null si quien pide no gestiona. */
-            com.tuempresa.agro.finanzas.FinanzasDtos.GastosImputados gastos) {
+            com.tuempresa.agro.finanzas.FinanzasDtos.GastosImputados gastos,
+            /** Costo y resultado del lote; null si quien pide no gestiona. */
+            EconomiaLote economia) {
+    }
+
+    public record RubroLote(com.tuempresa.agro.finanzas.CategoriaGasto categoria, String etiqueta, BigDecimal usd) {
+    }
+
+    /**
+     * Costo y resultado del lote, calculado al leer. Costo = compra del lote
+     * (líneas COMPRA_ANIMALES imputadas) + demás gastos imputados (menos
+     * MEDICAMENTOS, que cuentan al aplicarse) + sanidad aplicada.
+     */
+    public record EconomiaLote(
+            BigDecimal compraUsd,
+            /** Gastos imputados sin la compra ni los medicamentos. */
+            BigDecimal gastosUsd,
+            List<RubroLote> gastosPorCategoria,
+            /** Vacunas y tratamientos aplicados (costo del botiquín). */
+            BigDecimal sanidadUsd,
+            BigDecimal costoTotalUsd,
+            /** Costo total ÷ animales que entraron. */
+            BigDecimal costoPorAnimalUsd,
+            /** Costo total ÷ kg producidos (vendidos + en pie); null sin pesos. */
+            BigDecimal costoKgUsd,
+            /** Suma de los precios de las ventas vigentes. */
+            BigDecimal ventasUsd,
+            /** Precio del kilo de las ventas con precio y kg; null si no hay. */
+            BigDecimal precioKgUsd,
+            /** Animales que quedan × peso promedio × precio del kilo; 0 si el lote cerró; null si falta un dato. */
+            BigDecimal valorEnPieUsd,
+            /** Ventas + valor en pie − costo; null si no se puede valorar lo que queda. */
+            BigDecimal resultadoUsd,
+            List<String> avisos) {
     }
 }

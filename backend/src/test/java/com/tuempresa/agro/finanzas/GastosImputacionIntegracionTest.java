@@ -107,6 +107,55 @@ class GastosImputacionIntegracionTest extends IntegracionBase {
     }
 
     @Test
+    void costoYResultadoDelLote() {
+        post(t, "/api/finanzas/gastos", gasto(false, null, List.of(
+                linea("500 pollitos", "COMPRA_ANIMALES", 400, "LOTE", lote),
+                linea("Alimento iniciador", "ALIMENTO", 600, "LOTE", lote),
+                linea("Vitaminas", "MEDICAMENTOS", 50, "LOTE", lote))));
+
+        // Sin pesada no se valora lo que queda: hay costo pero no resultado.
+        Map<String, Object> ec = economiaLote();
+        assertThat(num(ec, "compraUsd")).isEqualTo(400.0);
+        assertThat(num(ec, "gastosUsd")).isEqualTo(600.0); // los medicamentos no suman
+        assertThat(num(ec, "costoTotalUsd")).isEqualTo(1000.0);
+        assertThat(num(ec, "costoPorAnimalUsd")).isEqualTo(2.0);
+        assertThat(ec.get("valorEnPieUsd")).isNull();
+        assertThat(ec.get("resultadoUsd")).isNull();
+        assertThat((List<String>) ec.get("avisos"))
+                .anySatisfy(a -> assertThat(a).contains("50.00 de medicamentos"))
+                .anySatisfy(a -> assertThat(a).contains("pesada"));
+
+        // Pesada (2 kg promedio) y venta de 200 pollos: 420 kg por USD 840 → 2 USD/kg.
+        eventoLote(Map.of("tipo", "PESADA", "cantidad", 50, "kg", 2.0));
+        eventoLote(Map.of("tipo", "VENTA", "cantidad", 200, "kg", 420, "datos", Map.of("precioUsd", 840)));
+        ec = economiaLote();
+        assertThat(num(ec, "ventasUsd")).isEqualTo(840.0);
+        assertThat(num(ec, "precioKgUsd")).isEqualTo(2.0);
+        assertThat(num(ec, "valorEnPieUsd")).isEqualTo(1200.0); // 300 × 2 kg × 2 USD
+        assertThat(num(ec, "costoKgUsd")).isEqualTo(0.98);      // 1000 ÷ (420 + 600 kg)
+        assertThat(num(ec, "resultadoUsd")).isEqualTo(1040.0);  // 840 + 1200 − 1000
+        assertThat((List<Map<String, Object>>) ec.get("gastosPorCategoria")).singleElement()
+                .satisfies(r -> assertThat(r).containsEntry("categoria", "ALIMENTO"));
+
+        // Se venden los 300 que quedan sin precio: el lote cierra, lo que queda vale 0 y se avisa.
+        eventoLote(Map.of("tipo", "VENTA", "cantidad", 300));
+        ec = economiaLote();
+        assertThat(num(ec, "valorEnPieUsd")).isZero();
+        assertThat(num(ec, "resultadoUsd")).isEqualTo(-160.0);
+        assertThat((List<String>) ec.get("avisos")).contains("Una venta no tiene precio");
+    }
+
+    private Map<String, Object> economiaLote() {
+        return (Map<String, Object>) get(t, "/api/lotes/" + lote).get("economia");
+    }
+
+    private void eventoLote(Map<String, Object> datos) {
+        Map<String, Object> cuerpo = new HashMap<>(datos);
+        cuerpo.put("id", UUID.randomUUID().toString());
+        post(t, "/api/lotes/" + lote + "/eventos", cuerpo);
+    }
+
+    @Test
     void validacionesDeImputacionEIgtf() {
         // Más pagado en divisas que el total, o base sin pago en divisas.
         assertThat(postFallido(t, "/api/finanzas/gastos", gasto(true, 150, List.of(linea("X", "OTROS", 100, null, null)))))
@@ -174,6 +223,7 @@ class GastosImputacionIntegracionTest extends IntegracionBase {
         // Y el operador tampoco ve los montos del tractor ni del lote.
         assertThat(get(op, "/api/activos/" + tractor).get("gastos")).isNull();
         assertThat(get(op, "/api/lotes/" + lote).get("gastos")).isNull();
+        assertThat(get(op, "/api/lotes/" + lote).get("economia")).isNull();
 
         // Anulado: ya no se le adjunta nada.
         post(t, "/api/finanzas/gastos/" + id + "/anular", Map.of("motivo", "Error"));

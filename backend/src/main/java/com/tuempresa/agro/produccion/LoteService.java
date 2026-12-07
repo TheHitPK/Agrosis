@@ -25,9 +25,12 @@ import org.springframework.web.server.ResponseStatusException;
 
 import com.tuempresa.agro.config.TenantContext;
 import com.tuempresa.agro.establecimiento.AccesoEstablecimiento;
+import com.tuempresa.agro.finanzas.CategoriaGasto;
 import com.tuempresa.agro.finanzas.Destino;
 import com.tuempresa.agro.finanzas.ImputacionGastos;
 import com.tuempresa.agro.produccion.EventoLote.Tipo;
+import com.tuempresa.agro.produccion.LoteDtos.EconomiaLote;
+import com.tuempresa.agro.produccion.LoteDtos.RubroLote;
 import com.tuempresa.agro.produccion.LoteDtos.EventoLoteDto;
 import com.tuempresa.agro.produccion.LoteDtos.EventoLoteRequest;
 import com.tuempresa.agro.produccion.LoteDtos.Indicadores;
@@ -404,10 +407,104 @@ public class LoteService {
                         e.getDatos(), e.getObservacion(), anulados.contains(e.getId().toString()), e.getRegistradoEn()))
                 .toList();
         // Los montos son de gestión: solo ADMIN y GERENTE ven lo gastado en el lote.
-        var gastos = UsuarioActual.requerido().gestiona()
-                ? imputacion.de(l.getClienteId(), Destino.LOTE, l.getId()) : null;
+        boolean gestiona = UsuarioActual.requerido().gestiona();
+        var gastos = gestiona ? imputacion.de(l.getClienteId(), Destino.LOTE, l.getId()) : null;
+        var economia = gestiona
+                ? economia(l, estado, vigentes, imputacion.totalesPorCategoria(l.getClienteId(), Destino.LOTE, l.getId()))
+                : null;
         return new LoteDetalle(resumen(l, especie, raza, hoy), l.getEdadIngresoDias(),
-                indicadores(l, estado, vigentes), dtos, gastos);
+                indicadores(l, estado, vigentes), dtos, gastos, economia);
+    }
+
+    /**
+     * Costo y resultado del lote. Las líneas de MEDICAMENTOS imputadas no suman
+     * (el medicamento cuenta al aplicarlo desde el botiquín, como en los
+     * animales); la compra (COMPRA_ANIMALES) es el costo de entrada. Lo que
+     * queda en pie se valora al precio del kilo de las propias ventas del lote.
+     */
+    static EconomiaLote economia(Lote l, ProyeccionLote.Estado e, List<EventoLote> vigentes,
+                                 Map<CategoriaGasto, BigDecimal> imputado) {
+        List<String> avisos = new ArrayList<>();
+        BigDecimal compra = imputado.getOrDefault(CategoriaGasto.COMPRA_ANIMALES, BigDecimal.ZERO);
+        BigDecimal medicamentos = imputado.getOrDefault(CategoriaGasto.MEDICAMENTOS, BigDecimal.ZERO);
+        List<RubroLote> rubros = new ArrayList<>();
+        BigDecimal gastos = BigDecimal.ZERO;
+        for (var r : imputado.entrySet()) {
+            if (r.getKey() != CategoriaGasto.COMPRA_ANIMALES && r.getKey() != CategoriaGasto.MEDICAMENTOS) {
+                rubros.add(new RubroLote(r.getKey(), r.getKey().etiqueta(), r.getValue()));
+                gastos = gastos.add(r.getValue());
+            }
+        }
+        rubros.sort((a, b) -> b.usd().compareTo(a.usd()));
+
+        BigDecimal sanidad = BigDecimal.ZERO;
+        BigDecimal ventas = BigDecimal.ZERO;
+        BigDecimal precioConKg = BigDecimal.ZERO;
+        BigDecimal kgConPrecio = BigDecimal.ZERO;
+        int ventasSinPrecio = 0;
+        for (EventoLote x : vigentes) {
+            Object costo = x.getDatos() == null ? null : x.getDatos().get("costoUsd");
+            if ((x.getTipo() == Tipo.VACUNACION || x.getTipo() == Tipo.TRATAMIENTO) && costo != null) {
+                sanidad = sanidad.add(new BigDecimal(costo.toString()));
+            } else if (x.getTipo() == Tipo.VENTA) {
+                Object precio = x.getDatos() == null ? null : x.getDatos().get("precioUsd");
+                if (precio == null) {
+                    ventasSinPrecio++;
+                    continue;
+                }
+                BigDecimal p = new BigDecimal(precio.toString());
+                ventas = ventas.add(p);
+                if (x.getKg() != null && x.getKg().signum() > 0) {
+                    precioConKg = precioConKg.add(p);
+                    kgConPrecio = kgConPrecio.add(x.getKg());
+                }
+            }
+        }
+
+        BigDecimal costo = compra.add(gastos).add(sanidad);
+        if (compra.signum() == 0) {
+            avisos.add("Falta la compra del lote: imputa al lote la factura de los animales (Compra de animales)");
+        }
+        if (medicamentos.signum() > 0) {
+            avisos.add("USD " + medicamentos.setScale(2, RoundingMode.HALF_UP).toPlainString()
+                    + " de medicamentos imputados no suman: el medicamento cuenta al aplicarlo desde el botiquín");
+        }
+        if (ventasSinPrecio > 0) {
+            avisos.add(ventasSinPrecio == 1 ? "Una venta no tiene precio" : ventasSinPrecio + " ventas no tienen precio");
+        }
+        if (l.getProposito() == Lote.Proposito.POSTURA) {
+            avisos.add("Los huevos todavía no se venden con precio en el sistema: no suman al resultado");
+        }
+
+        BigDecimal precioKg = kgConPrecio.signum() > 0 ? precioConKg.divide(kgConPrecio, 2, RoundingMode.HALF_UP) : null;
+        BigDecimal kgEnPie = e.actual() > 0 && e.pesoPromedioKg() != null
+                ? e.pesoPromedioKg().multiply(BigDecimal.valueOf(e.actual())) : null;
+        BigDecimal valorEnPie;
+        if (e.actual() == 0) {
+            valorEnPie = BigDecimal.ZERO;
+        } else if (kgEnPie == null) {
+            valorEnPie = null;
+            avisos.add("Registra una pesada para valorar los animales que quedan");
+        } else if (precioKg == null) {
+            valorEnPie = null;
+            avisos.add("Sin una venta con precio y kg no hay precio del kilo para valorar los animales que quedan");
+        } else {
+            valorEnPie = kgEnPie.multiply(precioKg).setScale(2, RoundingMode.HALF_UP);
+        }
+
+        BigDecimal kgProducidos = e.kgVendidos().add(kgEnPie == null ? BigDecimal.ZERO : kgEnPie);
+        BigDecimal costoKg = kgProducidos.signum() > 0 && costo.signum() > 0
+                ? costo.divide(kgProducidos, 2, RoundingMode.HALF_UP) : null;
+        BigDecimal porAnimal = e.inicial() > 0
+                ? costo.divide(BigDecimal.valueOf(e.inicial()), 2, RoundingMode.HALF_UP) : null;
+        BigDecimal resultado = valorEnPie == null ? null : ventas.add(valorEnPie).subtract(costo);
+
+        return new EconomiaLote(escala(compra), escala(gastos), rubros, escala(sanidad), escala(costo), porAnimal,
+                costoKg, escala(ventas), precioKg, valorEnPie, resultado == null ? null : escala(resultado), avisos);
+    }
+
+    private static BigDecimal escala(BigDecimal v) {
+        return v.setScale(2, RoundingMode.HALF_UP);
     }
 
     /**
