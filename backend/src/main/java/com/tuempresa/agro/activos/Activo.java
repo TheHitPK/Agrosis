@@ -30,7 +30,8 @@ public class Activo {
     @Column(name = "cliente_id", nullable = false, updatable = false)
     private UUID clienteId;
 
-    @Column(name = "establecimiento_id", nullable = false, updatable = false)
+    /** Finca actual: cambia con un traslado (queda en la bitácora). */
+    @Column(name = "establecimiento_id", nullable = false)
     private UUID establecimientoId;
 
     @Column(nullable = false, length = 80)
@@ -69,6 +70,13 @@ public class Activo {
 
     private String observacion;
 
+    /** Depreciación lineal: sin vida útil (o sin valor) no se calcula. */
+    @Column(name = "vida_util_anios")
+    private Short vidaUtilAnios;
+
+    @Column(name = "valor_residual_usd")
+    private BigDecimal valorResidualUsd;
+
     @Column(name = "creado_en", nullable = false, updatable = false)
     private Instant creadoEn = Instant.now();
 
@@ -83,7 +91,10 @@ public class Activo {
 
     void actualizar(String nombre, Tipo tipo, String marca, String modelo, String serial, Short anio,
                     LocalDate fechaAdquisicion, BigDecimal valorUsd, Medidor medidor, BigDecimal lecturaInicial,
-                    BigDecimal servicioCada, Short servicioCadaDias, String observacion) {
+                    BigDecimal servicioCada, Short servicioCadaDias, String observacion, Short vidaUtilAnios,
+                    BigDecimal valorResidualUsd) {
+        this.vidaUtilAnios = vidaUtilAnios;
+        this.valorResidualUsd = valorResidualUsd;
         this.nombre = nombre;
         this.tipo = tipo;
         this.marca = marca;
@@ -97,6 +108,10 @@ public class Activo {
         this.servicioCada = servicioCada;
         this.servicioCadaDias = servicioCadaDias;
         this.observacion = observacion;
+    }
+
+    void trasladar(UUID establecimientoId) {
+        this.establecimientoId = establecimientoId;
     }
 
     void setActivo(boolean activo) {
@@ -121,4 +136,6 @@ public class Activo {
     public boolean isActivo() { return activo; }
     public String getObservacion() { return observacion; }
     public Instant getCreadoEn() { return creadoEn; }
+    public Short getVidaUtilAnios() { return vidaUtilAnios; }
+    public BigDecimal getValorResidualUsd() { return valorResidualUsd; }
 }

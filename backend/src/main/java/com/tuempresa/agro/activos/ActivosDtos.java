@@ -39,7 +39,14 @@ public final class ActivosDtos {
             @Positive @DecimalMax("9999999") BigDecimal servicioCada,
             @Min(1) @Max(3650) Integer servicioCadaDias,
             Boolean activo,
-            @Size(max = 2000) String observacion) {
+            @Size(max = 2000) String observacion,
+            /** Depreciación lineal (opcional): años de vida útil y valor al final. */
+            @Min(1) @Max(100) Integer vidaUtilAnios,
+            @PositiveOrZero @DecimalMax("100000000") BigDecimal valorResidualUsd) {
+    }
+
+    /** Traslado a otra finca propia (queda en la bitácora). */
+    public record TrasladoActivoRequest(@NotNull UUID establecimientoId, Instant fecha) {
     }
 
     /** Registro de bitácora; el id lo genera la app (reintento sin señal = no duplica). */
@@ -75,7 +82,11 @@ public final class ActivosDtos {
             /** Litros por hora (o por km) en los últimos 30 días; null si no hay con qué calcularlo. */
             BigDecimal consumo,
             /** Si está dado en alquiler hoy: a quién y hasta cuándo (null = sin fecha). */
-            String alquiladoA, LocalDate alquiladoHasta) {
+            String alquiladoA, LocalDate alquiladoHasta,
+            Short vidaUtilAnios, BigDecimal valorResidualUsd,
+            /** Depreciación lineal desde la adquisición (o el alta); null sin valor o sin vida útil. */
+            BigDecimal depreciacionAnualUsd, BigDecimal depreciacionAcumuladaUsd, BigDecimal valorLibrosUsd,
+            UUID establecimientoId) {
     }
 
     public record PanelActivos(List<ActivoDto> activos, int enReparacion, int servicioVencido, int servicioPronto) {

@@ -9,6 +9,7 @@ import '../../ui/vidrio.dart';
 import '../establecimientos/establecimiento.dart';
 import 'activo_page.dart';
 import 'alquiler_page.dart';
+import '../produccion/modelos.dart' show fechaIso;
 import 'modelos.dart';
 
 /// Maquinaria y equipos de la finca y, para ADMIN/GERENTE, los alquileres.
@@ -371,6 +372,10 @@ class _ActivoSheetState extends State<ActivoSheet> {
   late final _lectura = TextEditingController(text: _a == null ? '' : formatearNumero(_a.lecturaInicial));
   late final _cada = TextEditingController(text: _a?.servicioCada == null ? '' : formatearNumero(_a!.servicioCada!));
   late final _cadaDias = TextEditingController(text: _a?.servicioCadaDias?.toString());
+  late final _vida = TextEditingController(text: _a?.vidaUtilAnios?.toString());
+  late final _residual =
+      TextEditingController(text: _a?.valorResidualUsd == null ? '' : formatearNumero(_a!.valorResidualUsd!, decimales: 2));
+  late DateTime? _adquisicion = _a?.fechaAdquisicion;
   final String _id = uuidV4();
 
   late TipoActivo _tipo = _a?.tipo ?? TipoActivo.tractor;
@@ -380,7 +385,7 @@ class _ActivoSheetState extends State<ActivoSheet> {
 
   @override
   void dispose() {
-    for (final c in [_nombre, _marca, _modelo, _serial, _anio, _valor, _lectura, _cada, _cadaDias]) {
+    for (final c in [_nombre, _marca, _modelo, _serial, _anio, _valor, _lectura, _cada, _cadaDias, _vida, _residual]) {
       c.dispose();
     }
     super.dispose();
@@ -397,6 +402,9 @@ class _ActivoSheetState extends State<ActivoSheet> {
         'serial': ?_texto(_serial),
         'anio': ?leerNumero(_anio.text)?.round(),
         'valorUsd': ?leerNumero(_valor.text),
+        if (_adquisicion != null) 'fechaAdquisicion': fechaIso(_adquisicion!),
+        'vidaUtilAnios': ?leerNumero(_vida.text)?.round(),
+        'valorResidualUsd': ?leerNumero(_residual.text),
         'medidor': _medidor.codigo,
         if (_medidor != Medidor.ninguno) ...{
           'lecturaInicial': ?leerNumero(_lectura.text),
@@ -497,6 +505,45 @@ class _ActivoSheetState extends State<ActivoSheet> {
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 validator: (v) => _decimal(v, max: 100000000),
               ),
+              CampoFecha(
+                etiqueta: 'Fecha de adquisición',
+                valor: _adquisicion,
+                opcional: true,
+                primera: DateTime(1950),
+                alCambiar: (d) => setState(() => _adquisicion = d),
+              ),
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: _vida,
+                    decoration: const InputDecoration(labelText: 'Vida útil (opcional)', suffixText: 'años'),
+                    keyboardType: TextInputType.number,
+                    validator: (v) {
+                      if (v == null || v.trim().isEmpty) return null;
+                      final n = leerNumero(v);
+                      return (n == null || n < 1 || n > 100) ? '1 a 100' : null;
+                    },
+                  ),
+                ),
+                const SizedBox(width: AgroEspacio.m),
+                Expanded(
+                  child: TextFormField(
+                    controller: _residual,
+                    decoration: const InputDecoration(labelText: 'Valor al final (opcional)', prefixText: 'USD '),
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    validator: (v) {
+                      final e = _decimal(v, max: 100000000);
+                      if (e != null) return e;
+                      final r = leerNumero(v ?? '');
+                      final valor = leerNumero(_valor.text);
+                      return r != null && valor != null && r > valor ? 'Mayor que el valor' : null;
+                    },
+                  ),
+                ),
+              ]),
+              const SizedBox(height: AgroEspacio.xs),
+              Text('Con valor y vida útil se calcula la depreciación (lineal, desde la adquisición).',
+                  style: t.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
               sep,
               SegmentedButton<Medidor>(
                 segments: [for (final m in Medidor.values) ButtonSegment(value: m, label: Text(m.etiqueta))],

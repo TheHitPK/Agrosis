@@ -26,7 +26,9 @@ import com.tuempresa.agro.activos.ActivosDtos.EstadoServicio;
 import com.tuempresa.agro.activos.ActivosDtos.PanelActivos;
 import com.tuempresa.agro.activos.ActivosDtos.RegistroDto;
 import com.tuempresa.agro.activos.ActivosDtos.RegistroRequest;
+import com.tuempresa.agro.activos.ActivosDtos.TrasladoActivoRequest;
 import com.tuempresa.agro.establecimiento.AccesoEstablecimiento;
+import com.tuempresa.agro.establecimiento.Establecimiento;
 import com.tuempresa.agro.finanzas.Destino;
 import com.tuempresa.agro.finanzas.ImputacionGastos;
 import com.tuempresa.agro.recursos.RecursosService;
@@ -122,7 +124,49 @@ public class ActivoService {
                 r.anio() == null ? null : r.anio().shortValue(), r.fechaAdquisicion(),
                 r.valorUsd() == null ? null : r.valorUsd().setScale(2, RoundingMode.HALF_UP), medidor, lecturaInicial,
                 servicioCada, r.servicioCadaDias() == null ? null : r.servicioCadaDias().shortValue(),
-                vacioANull(r.observacion()));
+                vacioANull(r.observacion()), r.vidaUtilAnios() == null ? null : r.vidaUtilAnios().shortValue(),
+                r.valorResidualUsd() == null ? null : r.valorResidualUsd().setScale(2, RoundingMode.HALF_UP));
+        if (r.valorResidualUsd() != null && r.valorUsd() != null && r.valorResidualUsd().compareTo(r.valorUsd()) > 0) {
+            throw AlquilerService.invalido("El valor residual no puede ser mayor que el valor del activo");
+        }
+    }
+
+    /**
+     * Traslado a otra finca propia: escritura en las dos, activo de alta, no
+     * alquilado hoy (el alquiler es de la finca de origen) y nombre libre en el
+     * destino. Queda un registro TRASLADO en la bitácora; para deshacerlo se
+     * traslada de vuelta.
+     */
+    @Transactional
+    public ActivoDetalle trasladar(UUID activoId, TrasladoActivoRequest r) {
+        UsuarioActual u = UsuarioActual.requerido();
+        Activo a = cargar(activoId, u);
+        UUID origen = a.getEstablecimientoId();
+        acceso.verificarEscritura(origen);
+        if (r.establecimientoId().equals(origen)) {
+            throw AlquilerService.invalido("El activo ya está en esa finca");
+        }
+        acceso.verificarEscritura(r.establecimientoId());
+        if (!a.isActivo()) {
+            throw AlquilerService.conflicto(a.getNombre() + " está dado de baja");
+        }
+        if (alquileres.activosAlquiladosHoy(u.clienteId(), origen).containsKey(a.getId())) {
+            throw AlquilerService.conflicto("Está alquilado: termina primero el alquiler");
+        }
+        if (activos.existeNombre(r.establecimientoId(), a.getNombre(), a.getId())) {
+            throw AlquilerService.conflicto("Ya existe " + a.getNombre() + " en la finca de destino");
+        }
+        Instant fecha = r.fecha() != null ? r.fecha() : Instant.now();
+        if (fecha.isAfter(Instant.now().plus(TOLERANCIA_FUTURO))) {
+            throw AlquilerService.invalido("La fecha no puede ser futura");
+        }
+        String de = em.find(Establecimiento.class, origen).getNombre();
+        String a2 = em.find(Establecimiento.class, r.establecimientoId()).getNombre();
+        em.persist(new RegistroActivo(UUID.randomUUID(), u.clienteId(), a.getId(), fecha, RegistroActivo.Tipo.TRASLADO,
+                null, null, "De " + de + " a " + a2, u.id()));
+        a.trasladar(r.establecimientoId());
+        em.flush();
+        return armarDetalle(u, a);
     }
 
     /** Registra uso, combustible, mantenimiento, falla o reparación. Idempotente por id. */
@@ -136,6 +180,9 @@ public class ActivoService {
         }
         if (!a.isActivo()) {
             throw AlquilerService.conflicto(a.getNombre() + " está dado de baja");
+        }
+        if (r.tipo() == RegistroActivo.Tipo.TRASLADO) {
+            throw AlquilerService.invalido("El traslado se hace con \"Trasladar a otra finca\"");
         }
         Instant fecha = r.fecha() != null ? r.fecha() : Instant.now();
         if (fecha.isAfter(Instant.now().plus(TOLERANCIA_FUTURO))) {
@@ -186,6 +233,9 @@ public class ActivoService {
                 .orElseThrow(() -> AlquilerService.noEncontrado("Registro"));
         Activo a = cargar(reg.getActivoId(), u);
         acceso.verificarEscritura(a.getEstablecimientoId());
+        if (reg.getTipo() == RegistroActivo.Tipo.TRASLADO) {
+            throw AlquilerService.conflicto("Un traslado no se anula: traslada el activo de vuelta");
+        }
         if (!reg.isAnulado()) {
             reg.anular(vacioANull(motivo));
             em.flush();
@@ -300,6 +350,7 @@ public class ActivoService {
         BigDecimal uso30 = conMedidor ? lecturaActual.subtract(lecturaAl(a, regs, hace30)) : null;
         BigDecimal litros30 = regs.stream().filter(r -> r.getLitros() != null && r.getFecha().isAfter(hace30))
                 .map(RegistroActivo::getLitros).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal[] dep = depreciacion(a, hoy);
         BigDecimal consumo = uso30 != null && uso30.signum() > 0 && litros30.signum() > 0
                 ? litros30.divide(uso30, 2, RoundingMode.HALF_UP) : null;
 
@@ -309,7 +360,30 @@ public class ActivoService {
                 estado, fallaDesde, falla, lecturaActual, ultimoServicio != null ? ultimoServicio.getFecha() : null,
                 proximaLectura, proximaFecha, servicio, uso30, litros30, consumo,
                 alquilado != null ? alquileres.contraparte(alquilado) : null,
-                alquilado != null ? alquilado.getFin() : null);
+                alquilado != null ? alquilado.getFin() : null,
+                a.getVidaUtilAnios(), a.getValorResidualUsd(), dep == null ? null : dep[0], dep == null ? null : dep[1],
+                dep == null ? null : dep[2], a.getEstablecimientoId());
+    }
+
+    /**
+     * Depreciación lineal: (valor − residual) ÷ vida útil por año, desde la
+     * adquisición (o el alta en el sistema) hasta hoy, sin pasar de lo depreciable.
+     * Devuelve {anual, acumulada, valor en libros} o null si faltan datos.
+     */
+    static BigDecimal[] depreciacion(Activo a, LocalDate hoy) {
+        if (a.getValorUsd() == null || a.getVidaUtilAnios() == null) {
+            return null;
+        }
+        BigDecimal residual = a.getValorResidualUsd() == null ? BigDecimal.ZERO : a.getValorResidualUsd();
+        BigDecimal depreciable = a.getValorUsd().subtract(residual).max(BigDecimal.ZERO);
+        BigDecimal anual = depreciable.divide(BigDecimal.valueOf(a.getVidaUtilAnios()), 2, RoundingMode.HALF_UP);
+        LocalDate desde = a.getFechaAdquisicion() != null ? a.getFechaAdquisicion()
+                : LocalDate.ofInstant(a.getCreadoEn(), AlquilerService.ZONA);
+        long dias = Math.max(0, ChronoUnit.DAYS.between(desde, hoy));
+        BigDecimal acumulada = depreciable.multiply(BigDecimal.valueOf(dias))
+                .divide(BigDecimal.valueOf(a.getVidaUtilAnios() * 365.25), 2, RoundingMode.HALF_UP)
+                .min(depreciable);
+        return new BigDecimal[] {anual, acumulada, a.getValorUsd().subtract(acumulada)};
     }
 
     /** La lectura más alta registrada hasta ese momento (o la inicial). */

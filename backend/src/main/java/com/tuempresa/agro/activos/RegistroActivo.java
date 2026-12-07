@@ -16,7 +16,8 @@ import jakarta.persistence.Table;
 @Table(name = "registro_activo")
 public class RegistroActivo {
 
-    public enum Tipo { USO, COMBUSTIBLE, MANTENIMIENTO, FALLA, REPARACION }
+    /** TRASLADO lo escribe solo {@code ActivoService.trasladar} (no entra por la bitácora). */
+    public enum Tipo { USO, COMBUSTIBLE, MANTENIMIENTO, FALLA, REPARACION, TRASLADO }
 
     @Id
     private UUID id;

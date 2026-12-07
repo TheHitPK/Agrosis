@@ -69,7 +69,8 @@ enum TipoRegistro {
   combustible('COMBUSTIBLE', 'Combustible', Icons.local_gas_station_outlined),
   mantenimiento('MANTENIMIENTO', 'Servicio', Icons.build_outlined),
   falla('FALLA', 'Falla', Icons.report_problem_outlined),
-  reparacion('REPARACION', 'Reparación', Icons.handyman_outlined);
+  reparacion('REPARACION', 'Reparación', Icons.handyman_outlined),
+  traslado('TRASLADO', 'Traslado', Icons.local_shipping_outlined);
 
   const TipoRegistro(this.codigo, this.etiqueta, this.icono);
   final String codigo;
@@ -77,6 +78,9 @@ enum TipoRegistro {
   final IconData icono;
 
   static TipoRegistro desde(String c) => values.firstWhere((x) => x.codigo == c);
+
+  /// Lo que se carga en la bitácora (el traslado tiene su propia acción).
+  bool get usuario => this != traslado;
 }
 
 double? _num(Object? v) => (v as num?)?.toDouble();
@@ -114,7 +118,13 @@ class Activo {
         litros30 = _num(j['litros30']) ?? 0,
         consumo = _num(j['consumo']),
         alquiladoA = j['alquiladoA'] as String?,
-        alquiladoHasta = _fecha(j['alquiladoHasta']);
+        alquiladoHasta = _fecha(j['alquiladoHasta']),
+        vidaUtilAnios = (j['vidaUtilAnios'] as num?)?.toInt(),
+        valorResidualUsd = _num(j['valorResidualUsd']),
+        depreciacionAnualUsd = _num(j['depreciacionAnualUsd']),
+        depreciacionAcumuladaUsd = _num(j['depreciacionAcumuladaUsd']),
+        valorLibrosUsd = _num(j['valorLibrosUsd']),
+        establecimientoId = j['establecimientoId'] as String?;
 
   final String id;
   final String nombre;
@@ -144,6 +154,14 @@ class Activo {
   final double? consumo;
   final String? alquiladoA;
   final DateTime? alquiladoHasta;
+  final int? vidaUtilAnios;
+  final double? valorResidualUsd;
+
+  /// Depreciación lineal (null sin valor o sin vida útil).
+  final double? depreciacionAnualUsd;
+  final double? depreciacionAcumuladaUsd;
+  final double? valorLibrosUsd;
+  final String? establecimientoId;
 
   bool get conMedidor => medidor != Medidor.ninguno;
 

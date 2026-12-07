@@ -20,6 +20,7 @@ import com.tuempresa.agro.activos.ActivosDtos.ActivoRequest;
 import com.tuempresa.agro.activos.ActivosDtos.AnulacionRequest;
 import com.tuempresa.agro.activos.ActivosDtos.PanelActivos;
 import com.tuempresa.agro.activos.ActivosDtos.RegistroRequest;
+import com.tuempresa.agro.activos.ActivosDtos.TrasladoActivoRequest;
 
 /**
  * Maquinaria y equipos. Dar de alta o editar un activo (lleva su valor) es de
@@ -56,6 +57,13 @@ public class ActivosController {
     @PreAuthorize("hasAnyRole('ADMIN', 'GERENTE')")
     public ActivoDetalle editar(@PathVariable UUID activoId, @Valid @RequestBody ActivoRequest req) {
         return activos.editar(activoId, req);
+    }
+
+    /** Traslado a otra finca propia: escritura en las dos. */
+    @PostMapping("/activos/{activoId}/traslado")
+    @PreAuthorize("hasAnyRole('ADMIN', 'GERENTE')")
+    public ActivoDetalle trasladar(@PathVariable UUID activoId, @Valid @RequestBody TrasladoActivoRequest req) {
+        return activos.trasladar(activoId, req);
     }
 
     /** Uso, combustible, mantenimiento, falla o reparación. Con el mismo id, un reintento no duplica. */

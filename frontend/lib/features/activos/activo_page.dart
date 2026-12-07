@@ -8,6 +8,7 @@ import '../../ui/componentes.dart';
 import '../../ui/tarjeta_indicador.dart';
 import '../../ui/tema.dart';
 import '../../ui/vidrio.dart';
+import '../establecimientos/establecimiento.dart';
 import '../finanzas/imputacion.dart' show TarjetaGastosImputados;
 import '../offline/barra_sincronizacion.dart';
 import '../produccion/modelos.dart' show instanteIso;
@@ -130,6 +131,47 @@ class _ActivoPageState extends State<ActivoPage> {
     }
   }
 
+  /// Traslado a otra finca propia (asume conexión, como el alta de activos).
+  /// Al terminar vuelve a la lista: el activo ya no es de esta finca.
+  Future<void> _trasladar(ActivoDetalle d) async {
+    final api = widget.sesion.api;
+    List<Establecimiento> fincas;
+    try {
+      fincas = [
+        for (final f in await api.get('/api/establecimientos') as List<dynamic>)
+          if (Establecimiento.desdeJson(f as Map<String, dynamic>) case final e when e.id != d.activo.establecimientoId) e,
+      ];
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.mensaje)));
+      return;
+    }
+    if (!mounted) return;
+    final destino = await showDialog<Establecimiento>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text('Trasladar ${d.activo.nombre} a…'),
+        children: [
+          if (fincas.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(AgroEspacio.l),
+              child: Text('No hay otra finca a la que mover.'),
+            ),
+          for (final f in fincas)
+            SimpleDialogOption(onPressed: () => Navigator.pop(ctx, f), child: Text(f.nombre)),
+        ],
+      ),
+    );
+    if (destino == null || !mounted) return;
+    try {
+      await api.post('/api/activos/${d.activo.id}/traslado', {'establecimientoId': destino.id});
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${d.activo.nombre} pasó a ${destino.nombre}')));
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.mensaje)));
+    }
+  }
+
   Future<void> _abrirAlquiler(String id) async {
     await Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => AlquilerPage(sesion: widget.sesion, alquilerId: id),
@@ -148,6 +190,12 @@ class _ActivoPageState extends State<ActivoPage> {
           titulo: d?.activo.nombre ?? 'Activo',
           subtitulo: d == null ? null : (d.activo.detalle.isEmpty ? d.activo.tipo.etiqueta : d.activo.detalle),
           acciones: [
+            if (d != null && rol.gestionaEstablecimientos && d.activo.activo)
+              IconButton(
+                tooltip: 'Trasladar a otra finca',
+                icon: const Icon(Icons.local_shipping_outlined),
+                onPressed: () => _trasladar(d),
+              ),
             if (d != null && rol.gestionaEstablecimientos)
               IconButton(
                 tooltip: 'Editar',
@@ -260,6 +308,13 @@ class _Contenido extends StatelessWidget {
               if (a.ultimoServicio != null)
                 Etiqueta('Último servicio ${formatearFecha(a.ultimoServicio!)}', icono: Icons.build_outlined),
               if (a.valorUsd != null) Etiqueta('USD ${formatearMonto(a.valorUsd!)}', icono: Icons.sell_outlined),
+              if (a.valorLibrosUsd != null)
+                Etiqueta(
+                  'En libros USD ${formatearMonto(a.valorLibrosUsd!)} · se deprecia '
+                  'USD ${formatearMonto(a.depreciacionAnualUsd!)} al año',
+                  icono: Icons.trending_down_rounded,
+                  color: esquema.onSurfaceVariant,
+                ),
             ]),
           ]),
         ),
@@ -313,7 +368,7 @@ class _Contenido extends StatelessWidget {
                 r.resumen(a.medidor),
                 if (r.anulado) 'anulado',
               ].where((s) => s.isNotEmpty).join(' · ')),
-              trailing: alAnular != null && !r.anulado
+              trailing: alAnular != null && !r.anulado && r.tipo != TipoRegistro.traslado
                   ? IconButton(
                       tooltip: 'Anular este registro',
                       icon: const Icon(Icons.undo_rounded),
@@ -414,6 +469,7 @@ class _RegistroActivoSheetState extends State<RegistroActivoSheet> {
       TipoRegistro.mantenimiento => 'Ej. cambio de aceite y filtros',
       TipoRegistro.falla => 'Ej. pierde aceite, no arranca',
       TipoRegistro.reparacion => 'Ej. cambio de retenes',
+      TipoRegistro.traslado => '',
     };
     final descripcionRequerida = _tipo == TipoRegistro.falla;
     return Padding(
@@ -432,7 +488,7 @@ class _RegistroActivoSheetState extends State<RegistroActivoSheet> {
               ),
               const SizedBox(height: AgroEspacio.l),
               Wrap(spacing: AgroEspacio.s, runSpacing: AgroEspacio.s, children: [
-                for (final tipo in TipoRegistro.values)
+                for (final tipo in TipoRegistro.values.where((t) => t.usuario))
                   ChoiceChip(
                     avatar: Icon(tipo.icono, size: 18),
                     label: Text(tipo.etiqueta),

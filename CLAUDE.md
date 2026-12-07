@@ -122,7 +122,8 @@ Las fases 1–3 están hechas. La fase 5 se parte en dos: el registro interno de
 - Flutter: `features/activos/` (ícono del tractor en la finca; segmento Maquinaria/Alquileres para gestión). Los alquileres asumen conexión, como finanzas; la contraparte es un `contacto` (se puede crear desde la hoja).
 - La ficha trae `gastos` (lo imputado en finanzas: combustible, repuestos…) para ADMIN/GERENTE.
 - **En finanzas** (decisión del usuario, dic 2026): el resumen suma los `PAGO` vigentes de alquileres por caja (no lo devengado): DADO = `alquileresCobradosUsd`, TOMADO = `alquileresPagadosUsd`; balance = ventas + cobrados − gastos − pagados. No son una categoría de gasto: la app avisa que no se carguen también como gasto.
-- Pendiente: mover un activo de finca, depreciación.
+- **Depreciación (V19)**: `activo.vida_util_anios` y `valor_residual_usd` (≤ valor). Lineal, al leer: anual = (valor − residual) ÷ vida; acumulada = por días desde `fecha_adquisicion` (o el alta) hasta hoy, sin pasar de lo depreciable; `valorLibrosUsd` = valor − acumulada. Null sin valor o sin vida útil. No entra al balance de finanzas (no es caja).
+- **Traslado de un activo** (`POST /api/activos/{id}/traslado`, ADMIN/GERENTE): escritura en las dos fincas, activo de alta, no alquilado hoy y nombre libre en el destino (409). `activo.establecimiento_id` pasa a ser editable; queda un registro `TRASLADO` en la bitácora ("De X a Y") que no se anula ni se carga a mano (para deshacerlo se traslada de vuelta). Los alquileres viejos quedan en su finca: V19 cambió la FK `alquiler (activo_id, establecimiento_id)` por `(activo_id, cliente_id)`; que el activo sea de la finca lo valida `AlquilerService`. App: ícono del camión en la ficha (asume conexión).
 
 ### Potreros, agua y pastoreo — hecho (`recursos`)
 - **Migración V10**: `potrero` (`poligono geometry(Polygon,4326)` con índice GIST y `CHECK ST_IsValid`, `superficie_ha`, `pasto`, `descanso_objetivo_dias`, `activo`), `fuente_agua` (tipo POZO/JAGUEY/LAGUNA/RIO/QUEBRADA/MANANTIAL/TANQUE/BEBEDERO, punto opcional, estado OPERATIVA/BAJA/SECA/DANADA con `estado_desde`) y `registro_pastoreo` (una fila por **estadía** de un rodeo en un potrero; `salida` NULL = sigue ahí). RLS en las tres; sin `DELETE` (baja con `activo`, estadías con `anulado`).
@@ -296,6 +297,7 @@ Tokens y tema: `frontend/lib/ui/tema.dart`. Antes de crear un color o un radio n
 | GET/POST | `/api/establecimientos/{id}/activos` | lectura según acceso; crear: ADMIN, GERENTE |
 | GET/PUT | `/api/activos/{id}` | ficha con bitácora; editar o dar de baja: ADMIN, GERENTE |
 | POST | `/api/activos/{id}/registros` · `/api/activos/registros/{id}/anular` | escritura; idempotente por `id` |
+| POST | `/api/activos/{id}/traslado` | ADMIN, GERENTE — a otra finca propia (escritura en las dos) |
 | GET/POST | `/api/establecimientos/{id}/alquileres` | ADMIN, GERENTE — saldos por cobrar/pagar |
 | GET | `/api/alquileres/{id}` · PUT `/api/alquileres/{id}/fin` · POST `/api/alquileres/{id}/anular` | ADMIN, GERENTE |
 | POST | `/api/alquileres/{id}/movimientos` · `/api/alquileres/movimientos/{id}/anular` | ADMIN, GERENTE — cargo o pago |

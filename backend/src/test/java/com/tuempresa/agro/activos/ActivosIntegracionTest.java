@@ -62,6 +62,63 @@ class ActivosIntegracionTest extends IntegracionBase {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void depreciacionYTrasladoAOtraFinca() {
+        String t = tokenNuevoCliente("Hato Depreciación");
+        String f1 = (String) post(t, "/api/establecimientos", Map.of("nombre", "La Uno")).get("id");
+        String f2 = (String) post(t, "/api/establecimientos", Map.of("nombre", "La Dos")).get("id");
+        LocalDate hoy = LocalDate.now(AlquilerService.ZONA);
+
+        // 10.000 USD, residual 1.000, 9 años: 1.000 por año; con 3 años de uso van ~3.000.
+        String bomba = UUID.randomUUID().toString();
+        post(t, "/api/establecimientos/" + f1 + "/activos", Map.of("id", bomba, "nombre", "Bomba", "tipo", "BOMBA",
+                "valorUsd", 10000, "valorResidualUsd", 1000, "vidaUtilAnios", 9,
+                "fechaAdquisicion", hoy.minusYears(3).toString()));
+        var a = activo(get(t, "/api/activos/" + bomba));
+        assertThat(num(a.get("depreciacionAnualUsd"))).isEqualTo(1000.0);
+        assertThat(num(a.get("depreciacionAcumuladaUsd"))).isBetween(2990.0, 3010.0);
+        assertThat(num(a.get("valorLibrosUsd"))).isEqualTo(10000 - num(a.get("depreciacionAcumuladaUsd")));
+        // Vieja: no baja del residual. Sin vida útil no se calcula. Residual mayor que el valor: 400.
+        var panel = post(t, "/api/establecimientos/" + f1 + "/activos", Map.of("nombre", "Planta vieja",
+                "tipo", "PLANTA_ELECTRICA", "valorUsd", 5000, "vidaUtilAnios", 5,
+                "fechaAdquisicion", hoy.minusYears(20).toString()));
+        var vieja = ((List<Map<String, Object>>) panel.get("activos")).stream()
+                .filter(x -> "Planta vieja".equals(x.get("nombre"))).findFirst().orElseThrow();
+        assertThat(num(vieja.get("valorLibrosUsd"))).isEqualTo(0.0);
+        assertThat(postFallido(t, "/api/establecimientos/" + f1 + "/activos", Map.of("nombre", "X", "tipo", "OTRO",
+                "valorUsd", 100, "valorResidualUsd", 200))).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        // Traslado a la otra finca: queda en la bitácora y cambia de panel.
+        String tras = "/api/activos/" + bomba + "/traslado";
+        assertThat(postFallido(t, tras, Map.of("establecimientoId", f1))).isEqualTo(HttpStatus.BAD_REQUEST);
+        var d = post(t, tras, Map.of("establecimientoId", f2));
+        assertThat(activo(d).get("establecimientoId")).isEqualTo(f2);
+        var registro = ((List<Map<String, Object>>) d.get("registros")).getFirst();
+        assertThat(registro).containsEntry("tipo", "TRASLADO").containsEntry("descripcion", "De La Uno a La Dos");
+        assertThat((List<?>) get(t, "/api/establecimientos/" + f1 + "/activos").get("activos")).hasSize(1);
+        assertThat((List<?>) get(t, "/api/establecimientos/" + f2 + "/activos").get("activos")).hasSize(1);
+        // El traslado no se anula ni se carga por la bitácora.
+        assertThat(postFallido(t, "/api/activos/registros/" + registro.get("id") + "/anular", Map.of()))
+                .isEqualTo(HttpStatus.CONFLICT);
+        assertThat(postFallido(t, "/api/activos/" + bomba + "/registros", Map.of("id", UUID.randomUUID().toString(),
+                "tipo", "TRASLADO"))).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        // Alquilada en la finca nueva no se mueve; tampoco si el nombre está ocupado en el destino.
+        String vecino = (String) post(t, "/api/contactos", Map.of("tipo", "AMBOS", "nombre", "Vecino")).get("id");
+        assertThat(postFallido(t, "/api/establecimientos/" + f1 + "/alquileres", Map.of("sentido", "DADO",
+                "objeto", "MAQUINARIA", "activoId", bomba, "contactoId", vecino, "descripcion", "Bomba",
+                "modalidad", "DIA", "tarifaUsd", 10, "inicio", hoy.toString()))).isEqualTo(HttpStatus.BAD_REQUEST);
+        post(t, "/api/establecimientos/" + f2 + "/alquileres", Map.of("sentido", "DADO", "objeto", "MAQUINARIA",
+                "activoId", bomba, "contactoId", vecino, "descripcion", "Bomba", "modalidad", "DIA", "tarifaUsd", 10,
+                "inicio", hoy.toString()));
+        assertThat(postFallido(t, tras, Map.of("establecimientoId", f1))).isEqualTo(HttpStatus.CONFLICT);
+        String otra = UUID.randomUUID().toString();
+        post(t, "/api/establecimientos/" + f2 + "/activos", Map.of("id", otra, "nombre", "Planta vieja", "tipo", "OTRO"));
+        assertThat(postFallido(t, "/api/activos/" + otra + "/traslado", Map.of("establecimientoId", f1)))
+                .isEqualTo(HttpStatus.CONFLICT);
+    }
+
+    @Test
     void maquinariaConBitacoraServicioYAlquileres() {
         String t = tokenNuevoCliente("Hato Maquinaria");
         String finca = (String) post(t, "/api/establecimientos", Map.of("nombre", "La Trinidad")).get("id");
