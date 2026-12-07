@@ -4,6 +4,8 @@
 <dict>
 	<key>NSCameraUsageDescription</key>
 	<string>Para tomar la foto del animal con su arete y leer el QR del arete.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Para marcar la cerca de un potrero caminándola con el GPS.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Para elegir de la galería la foto del animal.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>

@@ -40,7 +40,7 @@ List<PoligonoImportado> leerPoligonos(String nombreArchivo, Uint8List bytes) {
   }
   final validos = [
     for (final p in leidos)
-      if (p.puntos.length >= 3) PoligonoImportado(p.nombre, _reducir(p.puntos)),
+      if (p.puntos.length >= 3) PoligonoImportado(p.nombre, reducirVertices(p.puntos)),
   ];
   if (validos.isEmpty) throw const FormatException('El archivo no trae ningún polígono');
   return validos;
@@ -171,7 +171,7 @@ List<LatLng> _sinCierre(List<LatLng> puntos) =>
 
 /// Un recorrido de GPS puede traer miles de puntos: se dejan [maxVerticesPotrero]
 /// repartidos a lo largo del borde.
-List<LatLng> _reducir(List<LatLng> puntos) {
+List<LatLng> reducirVertices(List<LatLng> puntos) {
   if (puntos.length <= maxVerticesPotrero) return puntos;
   final paso = puntos.length / maxVerticesPotrero;
   return [for (var i = 0; i < maxVerticesPotrero; i++) puntos[(i * paso).floor()]];

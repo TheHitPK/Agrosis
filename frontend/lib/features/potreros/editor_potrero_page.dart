@@ -13,6 +13,8 @@ import 'importar.dart';
 import 'mapa.dart';
 import 'modelos.dart';
 import 'potreros_page.dart' show clavePastoreo;
+import 'recorrido_gps.dart';
+import 'recorrido_gps_page.dart';
 
 /// Alta o edición de un potrero: se dibuja tocando las esquinas de la cerca en
 /// orden. Devuelve el panel de la finca actualizado (o null).
@@ -23,7 +25,11 @@ class EditorPotreroPage extends StatefulWidget {
     required this.establecimientoId,
     required this.panel,
     this.potrero,
+    this.fuenteGps,
   });
+
+  /// Posiciones para caminar la cerca (los tests pasan una propia).
+  final FuenteGps? fuenteGps;
 
   final ApiClient api;
   final String establecimientoId;
@@ -109,6 +115,38 @@ class _EditorPotreroPageState extends State<EditorPotreroPage> {
     });
   }
 
+  /// Marca el borde recorriendo la cerca con el GPS del teléfono.
+  Future<void> _caminar() async {
+    if (_puntos.isNotEmpty) {
+      final reemplazar = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('¿Reemplazar el dibujo?'),
+          content: const Text('El recorrido con el GPS reemplaza las esquinas marcadas.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+            TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Caminar')),
+          ],
+        ),
+      );
+      if (reemplazar != true || !mounted) return;
+    }
+    final borde = await Navigator.of(context).push<List<LatLng>>(MaterialPageRoute(
+      builder: (_) => RecorridoGpsPage(
+        panel: widget.panel,
+        potreroId: widget.potrero?.id,
+        fuente: widget.fuenteGps ?? gpsDelTelefono,
+      ),
+    ));
+    if (borde == null || !mounted) return;
+    setState(() {
+      _error = null;
+      _puntos
+        ..clear()
+        ..addAll(borde);
+    });
+  }
+
   Future<void> _guardar() async {
     setState(() => _error = null);
     if (!_form.currentState!.validate()) return;
@@ -166,7 +204,7 @@ class _EditorPotreroPageState extends State<EditorPotreroPage> {
         padding: const EdgeInsets.fromLTRB(AgroEspacio.l, AgroEspacio.s, AgroEspacio.l, AgroEspacio.xl),
         children: [
           Text('Toca las esquinas de la cerca en orden, dando la vuelta al potrero, '
-              'o importa el borde desde Google Earth (KML/KMZ) o un GeoJSON.',
+              'camínala con el GPS del teléfono o importa el borde desde Google Earth (KML/KMZ) o un GeoJSON.',
               style: t.bodyMedium?.copyWith(color: esquema.onSurfaceVariant)),
           const SizedBox(height: AgroEspacio.s),
           MarcoMapa(
@@ -222,6 +260,11 @@ class _EditorPotreroPageState extends State<EditorPotreroPage> {
                           : '${_puntos.length} esquinas · ≈ ${formatearNumero(ha, decimales: ha < 10 ? 2 : 1)} ha',
                   style: t.titleSmall,
                 ),
+              ),
+              IconButton(
+                tooltip: 'Caminar la cerca con el GPS',
+                onPressed: _caminar,
+                icon: const Icon(Icons.directions_walk_rounded),
               ),
               IconButton(
                 tooltip: 'Importar KML, KMZ o GeoJSON',

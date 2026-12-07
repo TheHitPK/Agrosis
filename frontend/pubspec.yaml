@@ -18,6 +18,8 @@ dependencies:
     sdk: flutter
   flutter_map: ^8.4.0
   flutter_secure_storage: ^11.2.0
+  # GPS del teléfono para caminar la cerca de un potrero (MIT).
+  geolocator: ^14.1.0
   http: ^1.6.0
   image_picker: ^1.2.4
   latlong2: ^0.10.1
