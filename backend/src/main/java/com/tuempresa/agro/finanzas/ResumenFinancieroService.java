@@ -24,30 +24,51 @@ import com.tuempresa.agro.reportes.Periodo;
 import com.tuempresa.agro.tenant.UsuarioActual;
 
 /**
- * Ventas de animales (desde los eventos VENTA de producción, sin los anulados)
+ * Ventas de animales, de lotes y de huevos (desde los eventos VENTA y
+ * VENTA_HUEVOS de producción, sin los anulados)
  * y resumen financiero por periodo: gastos por categoría, ventas y balance.
  * Todo en USD (los gastos en VES ya guardan su equivalente con la tasa BCV).
  */
 @Service
 public class ResumenFinancieroService {
 
+    /** Ventas de animales y de lotes (animales o huevos), sin las anuladas. {@code %1$s}: filtro de finca. */
     private static final String SQL_VENTAS = """
-            SELECT e.id AS evento_id, e.fecha, e.animal_id, a.identificacion, a.nombre AS nombre_animal,
-                   e.establecimiento_id, e.peso_kg,
-                   CASE WHEN jsonb_typeof(e.datos -> 'precioUsd') = 'number'
-                        THEN (e.datos ->> 'precioUsd')::numeric END AS precio_usd,
-                   e.datos ->> 'comprador' AS comprador,
-                   e.datos ->> 'guiaMovilizacion' AS guia_movilizacion
-            FROM evento_animal e
-            JOIN animal a ON a.id = e.animal_id AND a.cliente_id = e.cliente_id
-            WHERE e.cliente_id = :cliente AND e.tipo = 'VENTA'
-              AND e.fecha >= :desde AND e.fecha < :hasta
-              AND NOT EXISTS (
-                  SELECT 1 FROM evento_animal an
-                  WHERE an.cliente_id = e.cliente_id AND an.animal_id = e.animal_id
-                    AND an.tipo = 'ANULACION' AND an.datos ->> 'eventoId' = e.id::text)
-              %s
-            ORDER BY e.fecha DESC
+            SELECT * FROM (
+                SELECT e.id AS evento_id, e.fecha, e.animal_id, NULL::uuid AS lote_id, 'ANIMAL' AS tipo,
+                       a.identificacion, a.nombre AS nombre_animal, e.establecimiento_id, e.peso_kg, 1 AS cantidad,
+                       CASE WHEN jsonb_typeof(e.datos -> 'precioUsd') = 'number'
+                            THEN (e.datos ->> 'precioUsd')::numeric END AS precio_usd,
+                       e.datos ->> 'comprador' AS comprador,
+                       e.datos ->> 'guiaMovilizacion' AS guia_movilizacion
+                FROM evento_animal e
+                JOIN animal a ON a.id = e.animal_id AND a.cliente_id = e.cliente_id
+                WHERE e.cliente_id = :cliente AND e.tipo = 'VENTA'
+                  AND e.fecha >= :desde AND e.fecha < :hasta
+                  AND NOT EXISTS (
+                      SELECT 1 FROM evento_animal an
+                      WHERE an.cliente_id = e.cliente_id AND an.animal_id = e.animal_id
+                        AND an.tipo = 'ANULACION' AND an.datos ->> 'eventoId' = e.id::text)
+                  %1$s
+                UNION ALL
+                SELECT e.id, e.fecha, NULL::uuid, e.lote_id,
+                       CASE WHEN e.tipo = 'VENTA' THEN 'LOTE' ELSE 'HUEVOS' END,
+                       l.codigo, NULL, e.establecimiento_id, CASE WHEN e.tipo = 'VENTA' THEN e.kg END, e.cantidad,
+                       CASE WHEN jsonb_typeof(e.datos -> 'precioUsd') = 'number'
+                            THEN (e.datos ->> 'precioUsd')::numeric END,
+                       e.datos ->> 'comprador',
+                       e.datos ->> 'guiaMovilizacion'
+                FROM evento_lote e
+                JOIN lote l ON l.id = e.lote_id AND l.cliente_id = e.cliente_id
+                WHERE e.cliente_id = :cliente AND e.tipo IN ('VENTA', 'VENTA_HUEVOS')
+                  AND e.fecha >= :desde AND e.fecha < :hasta
+                  AND NOT EXISTS (
+                      SELECT 1 FROM evento_lote an
+                      WHERE an.cliente_id = e.cliente_id AND an.lote_id = e.lote_id
+                        AND an.tipo = 'ANULACION' AND an.datos ->> 'eventoId' = e.id::text)
+                  %1$s
+            ) v
+            ORDER BY v.fecha DESC
             """;
 
     private static final String SQL_GASTOS = """
@@ -110,7 +131,9 @@ public class ResumenFinancieroService {
             if (a == null) {
                 continue;
             }
-            a.cabezas++;
+            if (v.tipo() != FinanzasDtos.TipoVenta.HUEVOS) {
+                a.cabezas += v.cantidad();
+            }
             if (v.pesoKg() != null) {
                 a.kg = a.kg.add(v.pesoKg());
             }
@@ -160,7 +183,10 @@ public class ResumenFinancieroService {
                 rs.getBigDecimal("peso_kg"),
                 rs.getBigDecimal("precio_usd"),
                 rs.getString("comprador"),
-                rs.getString("guia_movilizacion"))).list();
+                rs.getString("guia_movilizacion"),
+                FinanzasDtos.TipoVenta.valueOf(rs.getString("tipo")),
+                rs.getObject("lote_id", UUID.class),
+                rs.getInt("cantidad"))).list();
     }
 
     private List<FilaGasto> consultarGastos(UUID clienteId, UUID establecimientoId, Periodo.Rango rango) {

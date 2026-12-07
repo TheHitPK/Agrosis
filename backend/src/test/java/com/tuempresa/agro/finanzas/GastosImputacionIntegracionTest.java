@@ -145,14 +145,63 @@ class GastosImputacionIntegracionTest extends IntegracionBase {
         assertThat((List<String>) ec.get("avisos")).contains("Una venta no tiene precio");
     }
 
+    @Test
+    void ventaDeHuevosEnElLoteYEnFinanzas() {
+        String gallinas = UUID.randomUUID().toString();
+        post(t, ruta("/lotes"), Map.of("id", gallinas, "codigo", "P-1", "especieId", 5, "proposito", "POSTURA",
+                "fechaIngreso", Instant.now().minus(10, ChronoUnit.DAYS).toString(), "cantidad", 100));
+        post(t, "/api/finanzas/gastos", gasto(false, null, List.of(
+                linea("100 gallinas", "COMPRA_ANIMALES", 300, "LOTE", gallinas),
+                linea("Alimento postura", "ALIMENTO", 200, "LOTE", gallinas))));
+
+        eventoLote(gallinas, Map.of("tipo", "PRODUCCION_HUEVOS", "cantidad", 600, "datos", Map.of("rotos", 20)));
+        // Hay 580 sanos: no se venden 600.
+        assertThat(postFallido(t, "/api/lotes/" + gallinas + "/eventos", Map.of("id", UUID.randomUUID().toString(),
+                "tipo", "VENTA_HUEVOS", "cantidad", 600))).isEqualTo(HttpStatus.BAD_REQUEST);
+        var ficha = eventoLote(gallinas, Map.of("tipo", "VENTA_HUEVOS", "cantidad", 360,
+                "datos", Map.of("precioUsd", 54, "comprador", "Bodega")));
+        Map<String, Object> ind = (Map<String, Object>) ficha.get("indicadores");
+        assertThat(num(ind, "huevosVendidos")).isEqualTo(360.0);
+        assertThat(num(ind, "huevosEnExistencia")).isEqualTo(220.0);
+        assertThat(((Map<String, Object>) ficha.get("lote")).get("cantidadActual")).isEqualTo(100); // no saca aves
+
+        // Resultado sin valorar las gallinas (no hay venta de aves): 54 − 500.
+        Map<String, Object> ec = (Map<String, Object>) ficha.get("economia");
+        assertThat(num(ec, "ventasHuevosUsd")).isEqualTo(54.0);
+        assertThat(num(ec, "precioHuevoUsd")).isEqualTo(0.15);
+        assertThat(num(ec, "costoPorHuevoUsd")).isEqualTo(0.8333); // 500 ÷ 600 recogidos
+        assertThat(num(ec, "resultadoUsd")).isEqualTo(-446.0);
+        assertThat((List<String>) ec.get("avisos")).anySatisfy(a -> assertThat(a).contains("aves que quedan"));
+
+        // Un lote de engorde no vende huevos.
+        assertThat(postFallido(t, "/api/lotes/" + lote + "/eventos", Map.of("id", UUID.randomUUID().toString(),
+                "tipo", "VENTA_HUEVOS", "cantidad", 10))).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        // Finanzas ve la venta de huevos y la de animales del lote; el balance las suma.
+        eventoLote(lote, Map.of("tipo", "VENTA", "cantidad", 100, "kg", 210, "datos", Map.of("precioUsd", 420)));
+        List<Map<String, Object>> ventas = getLista(t, "/api/finanzas/ventas?establecimientoId=" + finca);
+        assertThat(ventas).hasSize(2);
+        assertThat(ventas).anySatisfy(v -> assertThat(v).containsEntry("tipo", "HUEVOS")
+                .containsEntry("identificacion", "P-1").containsEntry("cantidad", 360).containsEntry("loteId", gallinas));
+        assertThat(ventas).anySatisfy(v -> assertThat(v).containsEntry("tipo", "LOTE").containsEntry("cantidad", 100));
+        var resumen = get(t, "/api/finanzas/resumen?periodo=MES&establecimientoId=" + finca);
+        assertThat(num(resumen, "totalVentasUsd")).isEqualTo(474.0);
+        List<Map<String, Object>> periodos = (List<Map<String, Object>>) resumen.get("periodos");
+        assertThat(periodos.get(periodos.size() - 1).get("cabezasVendidas")).isEqualTo(100); // los huevos no son cabezas
+    }
+
     private Map<String, Object> economiaLote() {
         return (Map<String, Object>) get(t, "/api/lotes/" + lote).get("economia");
     }
 
     private void eventoLote(Map<String, Object> datos) {
+        eventoLote(lote, datos);
+    }
+
+    private Map<String, Object> eventoLote(String loteId, Map<String, Object> datos) {
         Map<String, Object> cuerpo = new HashMap<>(datos);
         cuerpo.put("id", UUID.randomUUID().toString());
-        post(t, "/api/lotes/" + lote + "/eventos", cuerpo);
+        return post(t, "/api/lotes/" + loteId + "/eventos", cuerpo);
     }
 
     @Test

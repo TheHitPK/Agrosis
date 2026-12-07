@@ -25,7 +25,7 @@ import org.hibernate.type.SqlTypes;
  * registra una {@link Tipo#ANULACION}.
  *
  * <p>{@code cantidad}: animales que entran o salen, huevos recogidos o tamaño
- * de la muestra pesada. {@code kg}: peso promedio por animal (INGRESO,
+ * de la muestra pesada o huevos vendidos. {@code kg}: peso promedio por animal (INGRESO,
  * PESADA), alimento consumido (ALIMENTO) o peso total vendido (VENTA).
  */
 @Entity
@@ -36,6 +36,8 @@ public class EventoLote {
 
     public enum Tipo {
         INGRESO, MORTALIDAD, DESCARTE, VENTA, PESADA, ALIMENTO, PRODUCCION_HUEVOS,
+        /** Huevos vendidos: cantidad = huevos; no saca animales. */
+        VENTA_HUEVOS,
         VACUNACION, TRATAMIENTO, OBSERVACION, ANULACION;
 
         /** Animales que salen del lote. */

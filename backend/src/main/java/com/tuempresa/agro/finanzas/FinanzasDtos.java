@@ -121,17 +121,27 @@ public final class FinanzasDtos {
     }
 
     // ---------- Ventas (desde los eventos VENTA de producción) ----------
+    /** Qué se vendió: un animal, animales de un lote o huevos de un lote de postura. */
+    public enum TipoVenta { ANIMAL, LOTE, HUEVOS }
+
     public record VentaDto(
             UUID eventoId,
             Instant fecha,
+            /** Null en ventas de lotes. */
             UUID animalId,
+            /** Identificación del animal o código del lote. */
             String identificacion,
             String nombreAnimal,
             UUID establecimientoId,
             BigDecimal pesoKg,
             BigDecimal precioUsd,
             String comprador,
-            String guiaMovilizacion) {
+            String guiaMovilizacion,
+            TipoVenta tipo,
+            /** Null en ventas de animales. */
+            UUID loteId,
+            /** Cabezas (1 en un animal) o huevos. */
+            int cantidad) {
     }
 
     // ---------- Resumen ----------

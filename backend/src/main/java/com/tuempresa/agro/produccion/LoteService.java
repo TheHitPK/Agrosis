@@ -63,6 +63,7 @@ public class LoteService {
             Map.entry(Tipo.VENTA, Set.of("precioUsd", "comprador", GuiasDeVenta.DATO_NUMERO, GuiasDeVenta.DATO_GUIA)),
             Map.entry(Tipo.ALIMENTO, Set.of("alimento")),
             Map.entry(Tipo.PRODUCCION_HUEVOS, Set.of("rotos")),
+            Map.entry(Tipo.VENTA_HUEVOS, Set.of("precioUsd", "comprador")),
             Map.entry(Tipo.VACUNACION, DATOS_APLICACION),
             Map.entry(Tipo.TRATAMIENTO, DATOS_APLICACION),
             Map.entry(Tipo.ANULACION, Set.of(ProyeccionLote.DATO_EVENTO_ANULADO, "motivo")));
@@ -186,7 +187,9 @@ public class LoteService {
         if (fecha.isBefore(l.getFechaIngreso())) {
             throw invalido("La fecha es anterior al ingreso del lote");
         }
-        if (l.getEstado() == Lote.Estado.CERRADO && tipo != Tipo.ANULACION && fecha.isAfter(l.getFechaCierre())) {
+        // Cerrado el lote todavía se pueden vender los huevos que quedaron.
+        if (l.getEstado() == Lote.Estado.CERRADO && tipo != Tipo.ANULACION && tipo != Tipo.VENTA_HUEVOS
+                && fecha.isAfter(l.getFechaCierre())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "El lote ya está cerrado (no le quedan animales)");
         }
 
@@ -200,9 +203,10 @@ public class LoteService {
     }
 
     private void validarPorTipo(Lote l, Tipo tipo, EventoLoteRequest r, Map<String, Object> datos, Instant fecha) {
-        boolean conCantidad = tipo.esSalida() || tipo == Tipo.PRODUCCION_HUEVOS;
+        boolean deHuevos = tipo == Tipo.PRODUCCION_HUEVOS || tipo == Tipo.VENTA_HUEVOS;
+        boolean conCantidad = tipo.esSalida() || deHuevos;
         if (conCantidad && r.cantidad() == null) {
-            throw invalido(tipo == Tipo.PRODUCCION_HUEVOS ? "Indica cuántos huevos" : "Indica cuántos animales");
+            throw invalido(deHuevos ? "Indica cuántos huevos" : "Indica cuántos animales");
         }
         if (!conCantidad && tipo != Tipo.PESADA && r.cantidad() != null) {
             throw invalido("Ese registro no lleva cantidad");
@@ -227,6 +231,15 @@ public class LoteService {
                 Object rotos = datos.get("rotos");
                 if (rotos != null && numero(rotos, "huevos rotos") > r.cantidad()) {
                     throw invalido("Los rotos no pueden ser más que los recogidos");
+                }
+            }
+            case VENTA_HUEVOS -> {
+                if (l.getProposito() != Lote.Proposito.POSTURA) {
+                    throw invalido("La venta de huevos es de los lotes de postura");
+                }
+                Object precio = datos.get("precioUsd");
+                if (precio != null && numero(precio, "precio") < 0) {
+                    throw invalido("El precio no puede ser negativo");
                 }
             }
             case VENTA -> {
@@ -437,17 +450,21 @@ public class LoteService {
         }
         rubros.sort((a, b) -> b.usd().compareTo(a.usd()));
 
+        boolean postura = l.getProposito() == Lote.Proposito.POSTURA;
         BigDecimal sanidad = BigDecimal.ZERO;
         BigDecimal ventas = BigDecimal.ZERO;
         BigDecimal precioConKg = BigDecimal.ZERO;
         BigDecimal kgConPrecio = BigDecimal.ZERO;
+        BigDecimal ventasHuevos = BigDecimal.ZERO;
+        long huevosConPrecio = 0;
         int ventasSinPrecio = 0;
+        int ventasHuevosSinPrecio = 0;
         for (EventoLote x : vigentes) {
             Object costo = x.getDatos() == null ? null : x.getDatos().get("costoUsd");
+            Object precio = x.getDatos() == null ? null : x.getDatos().get("precioUsd");
             if ((x.getTipo() == Tipo.VACUNACION || x.getTipo() == Tipo.TRATAMIENTO) && costo != null) {
                 sanidad = sanidad.add(new BigDecimal(costo.toString()));
             } else if (x.getTipo() == Tipo.VENTA) {
-                Object precio = x.getDatos() == null ? null : x.getDatos().get("precioUsd");
                 if (precio == null) {
                     ventasSinPrecio++;
                     continue;
@@ -458,6 +475,13 @@ public class LoteService {
                     precioConKg = precioConKg.add(p);
                     kgConPrecio = kgConPrecio.add(x.getKg());
                 }
+            } else if (x.getTipo() == Tipo.VENTA_HUEVOS) {
+                if (precio == null) {
+                    ventasHuevosSinPrecio++;
+                    continue;
+                }
+                ventasHuevos = ventasHuevos.add(new BigDecimal(precio.toString()));
+                huevosConPrecio += x.getCantidad();
             }
         }
 
@@ -472,24 +496,31 @@ public class LoteService {
         if (ventasSinPrecio > 0) {
             avisos.add(ventasSinPrecio == 1 ? "Una venta no tiene precio" : ventasSinPrecio + " ventas no tienen precio");
         }
-        if (l.getProposito() == Lote.Proposito.POSTURA) {
-            avisos.add("Los huevos todavía no se venden con precio en el sistema: no suman al resultado");
+        if (ventasHuevosSinPrecio > 0) {
+            avisos.add(ventasHuevosSinPrecio == 1 ? "Una venta de huevos no tiene precio"
+                    : ventasHuevosSinPrecio + " ventas de huevos no tienen precio");
         }
 
         BigDecimal precioKg = kgConPrecio.signum() > 0 ? precioConKg.divide(kgConPrecio, 2, RoundingMode.HALF_UP) : null;
         BigDecimal kgEnPie = e.actual() > 0 && e.pesoPromedioKg() != null
                 ? e.pesoPromedioKg().multiply(BigDecimal.valueOf(e.actual())) : null;
         BigDecimal valorEnPie;
+        boolean avesSinValor = false; // postura: el resultado sale sin las aves que quedan
         if (e.actual() == 0) {
             valorEnPie = BigDecimal.ZERO;
-        } else if (kgEnPie == null) {
-            valorEnPie = null;
-            avisos.add("Registra una pesada para valorar los animales que quedan");
-        } else if (precioKg == null) {
-            valorEnPie = null;
-            avisos.add("Sin una venta con precio y kg no hay precio del kilo para valorar los animales que quedan");
-        } else {
+        } else if (kgEnPie != null && precioKg != null) {
             valorEnPie = kgEnPie.multiply(precioKg).setScale(2, RoundingMode.HALF_UP);
+        } else {
+            valorEnPie = null;
+            if (postura) {
+                avesSinValor = true;
+                avisos.add("El resultado no cuenta lo que valen las aves que quedan (falta "
+                        + (kgEnPie == null ? "una pesada" : "una venta de aves con precio y kg") + ")");
+            } else if (kgEnPie == null) {
+                avisos.add("Registra una pesada para valorar los animales que quedan");
+            } else {
+                avisos.add("Sin una venta con precio y kg no hay precio del kilo para valorar los animales que quedan");
+            }
         }
 
         BigDecimal kgProducidos = e.kgVendidos().add(kgEnPie == null ? BigDecimal.ZERO : kgEnPie);
@@ -497,10 +528,17 @@ public class LoteService {
                 ? costo.divide(kgProducidos, 2, RoundingMode.HALF_UP) : null;
         BigDecimal porAnimal = e.inicial() > 0
                 ? costo.divide(BigDecimal.valueOf(e.inicial()), 2, RoundingMode.HALF_UP) : null;
-        BigDecimal resultado = valorEnPie == null ? null : ventas.add(valorEnPie).subtract(costo);
+        BigDecimal ingresos = ventas.add(ventasHuevos);
+        BigDecimal resultado = valorEnPie != null ? ingresos.add(valorEnPie).subtract(costo)
+                : avesSinValor ? ingresos.subtract(costo) : null;
+        BigDecimal costoHuevo = postura && e.huevos() > 0 && costo.signum() > 0
+                ? costo.divide(BigDecimal.valueOf(e.huevos()), 4, RoundingMode.HALF_UP) : null;
+        BigDecimal precioHuevo = huevosConPrecio > 0
+                ? ventasHuevos.divide(BigDecimal.valueOf(huevosConPrecio), 4, RoundingMode.HALF_UP) : null;
 
         return new EconomiaLote(escala(compra), escala(gastos), rubros, escala(sanidad), escala(costo), porAnimal,
-                costoKg, escala(ventas), precioKg, valorEnPie, resultado == null ? null : escala(resultado), avisos);
+                costoKg, escala(ventas), escala(ventasHuevos), costoHuevo, precioHuevo, precioKg, valorEnPie,
+                resultado == null ? null : escala(resultado), avisos);
     }
 
     private static BigDecimal escala(BigDecimal v) {
@@ -566,6 +604,6 @@ public class LoteService {
 
         return new Indicadores(mortalidadPct(l), conversion, gdp, postura, e.huevos(),
                 l.getProposito() == Lote.Proposito.POSTURA ? huevos7 : null, e.alimentoKg(), consumo,
-                e.descartes(), e.vendidos(), e.kgVendidos());
+                e.descartes(), e.vendidos(), e.kgVendidos(), e.huevosVendidos(), e.huevosEnExistencia());
     }
 }

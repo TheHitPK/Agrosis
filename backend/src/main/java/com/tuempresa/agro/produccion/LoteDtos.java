@@ -90,7 +90,10 @@ public final class LoteDtos {
             BigDecimal consumoGDia,
             int descartes,
             int vendidos,
-            BigDecimal kgVendidos) {
+            BigDecimal kgVendidos,
+            long huevosVendidos,
+            /** Recogidos − rotos − vendidos. */
+            long huevosEnExistencia) {
     }
 
     public record EventoLoteDto(
@@ -136,13 +139,22 @@ public final class LoteDtos {
             BigDecimal costoPorAnimalUsd,
             /** Costo total ÷ kg producidos (vendidos + en pie); null sin pesos. */
             BigDecimal costoKgUsd,
-            /** Suma de los precios de las ventas vigentes. */
+            /** Suma de los precios de las ventas de animales vigentes. */
             BigDecimal ventasUsd,
+            /** Suma de los precios de las ventas de huevos vigentes. */
+            BigDecimal ventasHuevosUsd,
+            /** Costo total ÷ huevos recogidos; null si no es de postura o no hay huevos. */
+            BigDecimal costoPorHuevoUsd,
+            /** Precio promedio del huevo vendido; null sin ventas de huevos con precio. */
+            BigDecimal precioHuevoUsd,
             /** Precio del kilo de las ventas con precio y kg; null si no hay. */
             BigDecimal precioKgUsd,
             /** Animales que quedan × peso promedio × precio del kilo; 0 si el lote cerró; null si falta un dato. */
             BigDecimal valorEnPieUsd,
-            /** Ventas + valor en pie − costo; null si no se puede valorar lo que queda. */
+            /**
+             * Ventas (animales + huevos) + valor en pie − costo; null si no se puede valorar lo que
+             * queda. En postura, sin precio del kilo las aves que quedan cuentan 0 (con aviso).
+             */
             BigDecimal resultadoUsd,
             List<String> avisos) {
     }

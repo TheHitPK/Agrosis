@@ -28,11 +28,12 @@ public final class ProyeccionLote {
      *                        kg, cantidad × último peso promedio conocido)
      * @param pesoIngresoKg   peso promedio por animal al ingresar (puede faltar)
      * @param cerradoEn       fecha en que el lote quedó en cero (null = activo)
+     * @param huevosEnExistencia recogidos − rotos − vendidos
      */
     public record Estado(int inicial, int actual, int muertes, int descartes, int vendidos,
                          BigDecimal pesoPromedioKg, Instant fechaUltimoPeso, BigDecimal alimentoKg, long huevos,
                          LocalDate retiroCarneHasta, BigDecimal kgVendidos, BigDecimal pesoIngresoKg,
-                         Instant cerradoEn) {
+                         Instant cerradoEn, long huevosVendidos, long huevosEnExistencia) {
     }
 
     /** Una salida dejaría el lote con animales negativos en esa fecha. */
@@ -59,7 +60,7 @@ public final class ProyeccionLote {
                 .toList();
 
         int inicial = 0, actual = 0, muertes = 0, descartes = 0, vendidos = 0;
-        long huevos = 0;
+        long huevos = 0, huevosVendidos = 0, existencia = 0;
         BigDecimal peso = null, pesoIngreso = null, alimento = BigDecimal.ZERO, kgVendidos = BigDecimal.ZERO;
         Instant fechaPeso = null, cerradoEn = null;
         LocalDate retiro = null;
@@ -91,7 +92,19 @@ public final class ProyeccionLote {
                     fechaPeso = e.getFecha();
                 }
                 case ALIMENTO -> alimento = alimento.add(e.getKg());
-                case PRODUCCION_HUEVOS -> huevos += c;
+                case PRODUCCION_HUEVOS -> {
+                    huevos += c;
+                    String rotos = e.dato("rotos");
+                    existencia += c - (rotos == null ? 0 : (long) Double.parseDouble(rotos));
+                }
+                case VENTA_HUEVOS -> {
+                    huevosVendidos += c;
+                    existencia -= c;
+                    if (existencia < 0) {
+                        throw new SaldoNegativo("El " + e.getFecha().atZone(AnimalService.ZONA).toLocalDate()
+                                + " se venden más huevos de los recogidos (faltan " + (-existencia) + ")");
+                    }
+                }
                 case VACUNACION, TRATAMIENTO -> {
                     String hasta = e.dato(DATO_RETIRO_CARNE);
                     if (hasta != null) {
@@ -117,7 +130,7 @@ public final class ProyeccionLote {
         return new Estado(inicial, actual, muertes, descartes, vendidos,
                 peso == null ? null : peso.setScale(3, RoundingMode.HALF_UP), fechaPeso,
                 alimento.setScale(2, RoundingMode.HALF_UP), huevos, retiro,
-                kgVendidos.setScale(3, RoundingMode.HALF_UP), pesoIngreso, cerradoEn);
+                kgVendidos.setScale(3, RoundingMode.HALF_UP), pesoIngreso, cerradoEn, huevosVendidos, existencia);
     }
 
     public static Estado aplicar(Lote lote, List<EventoLote> historial) {
