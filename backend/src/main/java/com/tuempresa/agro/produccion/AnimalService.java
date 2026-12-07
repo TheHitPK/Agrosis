@@ -77,7 +77,8 @@ public class AnimalService {
             Map.entry(Tipo.DIAGNOSTICO_PRENEZ, Set.of(ProyeccionAnimal.DATO_RESULTADO, "mesesGestacion")),
             Map.entry(Tipo.PARTO, Set.of("tipoParto")),
             Map.entry(Tipo.CAMBIO_RODEO, Set.of(ProyeccionAnimal.DATO_RODEO)),
-            Map.entry(Tipo.VENTA, Set.of("precioUsd", "comprador", GuiasDeVenta.DATO_NUMERO, GuiasDeVenta.DATO_GUIA)),
+            Map.entry(Tipo.VENTA, Set.of("precioUsd", "comprador", GuiasDeVenta.DATO_NUMERO, GuiasDeVenta.DATO_GUIA,
+                    VentaVariosService.DATO_VENTA)),
             Map.entry(Tipo.MUERTE, Set.of("causa")),
             Map.entry(Tipo.ANULACION, Set.of(ProyeccionAnimal.DATO_EVENTO_ANULADO, "motivo")));
 

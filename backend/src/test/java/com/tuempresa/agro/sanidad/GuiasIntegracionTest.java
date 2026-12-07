@@ -186,6 +186,56 @@ class GuiasIntegracionTest extends IntegracionBase {
 
     // ---------------------------------------------------------------- helpers
 
+    @Test
+    void ventaDeVariosAnimalesConUnaGuia() {
+        String guiaId = UUID.randomUUID().toString();
+        post(t, ruta("/guias"), guia(guiaId, "SIG-9", "BENEFICIO", hoy, hoy.plusDays(2), List.of(v1, v2), null));
+
+        // V-3 no está en la guía: no se vende ninguno y el mensaje dice cuál falló.
+        String ventaId = UUID.randomUUID().toString();
+        Map<String, Object> pedido = new HashMap<>(Map.of("id", ventaId, "guiaId", guiaId, "comprador", "Frigorífico",
+                "precioTotalUsd", 1000, "animales", List.of(
+                        Map.of("animalId", v1, "pesoKg", 500), Map.of("animalId", v2, "pesoKg", 300),
+                        Map.of("animalId", v3, "pesoKg", 400))));
+        var error = org.junit.jupiter.api.Assertions.assertThrows(
+                org.springframework.web.client.HttpClientErrorException.class,
+                () -> post(t, ruta("/ventas-animales"), pedido));
+        assertThat(error.getStatusCode().value()).isEqualTo(400);
+        assertThat(error.getResponseBodyAsString(StandardCharsets.UTF_8)).contains("V-3");
+        assertThat(((Map<String, Object>) get(t, "/api/animales/" + v1).get("animal")).get("estado")).isEqualTo("ACTIVO");
+
+        // Los dos de la guía: 1000 USD repartidos por peso (500 y 300 kg).
+        pedido.put("animales", List.of(Map.of("animalId", v1, "pesoKg", 500), Map.of("animalId", v2, "pesoKg", 300)));
+        var r = post(t, ruta("/ventas-animales"), pedido);
+        assertThat(r).containsEntry("registradas", 2).containsEntry("guiaMovilizacion", "SIG-9");
+        assertThat(num(r, "totalUsd")).isEqualTo(1000.0);
+        assertThat(num(r, "kgTotal")).isEqualTo(800.0);
+        assertThat((List<Map<String, Object>>) r.get("animales"))
+                .extracting(l -> ((Number) l.get("precioUsd")).doubleValue()).containsExactly(625.0, 375.0);
+        assertThat(get(t, "/api/guias/" + guiaId)).containsEntry("estado", "USADA");
+        assertThat(getLista(t, "/api/finanzas/ventas?establecimientoId=" + finca)).hasSize(2)
+                .allSatisfy(v -> assertThat(v).containsEntry("guiaMovilizacion", "SIG-9")
+                        .containsEntry("comprador", "Frigorífico"));
+
+        // Reenviar la misma venta (sin señal) no duplica.
+        assertThat(post(t, ruta("/ventas-animales"), pedido)).containsEntry("registradas", 0)
+                .containsEntry("yaRegistradas", 2);
+
+        // Validaciones del precio.
+        Map<String, Object> porKilo = new HashMap<>(Map.of("id", UUID.randomUUID().toString(), "precioKgUsd", 2,
+                "animales", List.of(Map.of("animalId", v3))));
+        assertThat(postFallido(t, ruta("/ventas-animales"), porKilo)).isEqualTo(HttpStatus.BAD_REQUEST); // sin peso
+        porKilo.put("precioTotalUsd", 10);
+        porKilo.put("animales", List.of(Map.of("animalId", v3, "pesoKg", 400)));
+        assertThat(postFallido(t, ruta("/ventas-animales"), porKilo)).isEqualTo(HttpStatus.BAD_REQUEST); // los dos
+        porKilo.remove("precioTotalUsd");
+        var sola = post(t, ruta("/ventas-animales"), porKilo);
+        assertThat(num(sola, "totalUsd")).isEqualTo(800.0);
+        // Un animal ya vendido no se vuelve a vender en otra venta.
+        assertThat(postFallido(t, ruta("/ventas-animales"), Map.of("id", UUID.randomUUID().toString(),
+                "animales", List.of(Map.of("animalId", v3))))).isEqualTo(HttpStatus.CONFLICT);
+    }
+
     private String ruta(String s) {
         return "/api/establecimientos/" + finca + s;
     }

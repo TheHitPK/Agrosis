@@ -39,10 +39,12 @@ public class ProduccionController {
 
     private final IdentificacionAnimalService identificacion;
     private final PesoFotoService pesoFoto;
+    private final VentaVariosService ventas;
 
     public ProduccionController(AnimalService animales, CatalogoProduccionService catalogo,
                                 IndicadoresPesoService indicadores, IdentificacionAnimalService identificacion,
-                                PesoFotoService pesoFoto) {
+                                PesoFotoService pesoFoto, VentaVariosService ventas) {
+        this.ventas = ventas;
         this.identificacion = identificacion;
         this.pesoFoto = pesoFoto;
         this.animales = animales;
@@ -135,5 +137,13 @@ public class ProduccionController {
     @ResponseStatus(HttpStatus.CREATED)
     public AnimalDetalle registrarEvento(@PathVariable UUID animalId, @Valid @RequestBody EventoRequest req) {
         return animales.registrarEvento(animalId, req);
+    }
+
+    /** Venta de varios animales de una vez; todo o nada. Idempotente por {@code id}. */
+    @PostMapping("/establecimientos/{establecimientoId}/ventas-animales")
+    @ResponseStatus(HttpStatus.CREATED)
+    public VentaVariosDtos.VentaVariosResultado venderVarios(@PathVariable UUID establecimientoId,
+                                                            @Valid @RequestBody VentaVariosDtos.VentaVariosRequest req) {
+        return ventas.vender(establecimientoId, req);
     }
 }
