@@ -44,6 +44,21 @@ public class GuiasDeVenta {
     @Transactional(propagation = Propagation.MANDATORY)
     public String validar(UUID clienteId, UUID establecimientoId, String guiaId, UUID animalId, UUID loteId,
                           int cantidad, LocalDate dia) {
+        return validar(clienteId, establecimientoId, guiaId, animalId, loteId, cantidad, dia, false);
+    }
+
+    /**
+     * Igual que {@link #validar}, para un TRASLADO entre fincas propias: ahí la
+     * guía tiene que ser de motivo TRASLADO (y una de traslado no ampara una venta).
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public String validarTraslado(UUID clienteId, UUID establecimientoId, String guiaId, UUID animalId,
+                                  LocalDate dia) {
+        return validar(clienteId, establecimientoId, guiaId, animalId, null, 1, dia, true);
+    }
+
+    private String validar(UUID clienteId, UUID establecimientoId, String guiaId, UUID animalId, UUID loteId,
+                           int cantidad, LocalDate dia, boolean traslado) {
         UUID id;
         try {
             id = UUID.fromString(guiaId);
@@ -71,7 +86,10 @@ public class GuiasDeVenta {
         if (g.anulada()) {
             throw conflicto("La guía " + g.numero() + " está anulada");
         }
-        if ("TRASLADO".equals(g.motivo())) {
+        if (traslado && !"TRASLADO".equals(g.motivo())) {
+            throw invalido("La guía " + g.numero() + " no es de traslado");
+        }
+        if (!traslado && "TRASLADO".equals(g.motivo())) {
             throw invalido("La guía " + g.numero() + " es de traslado: no ampara una venta");
         }
         if (g.amparados() == null) {
@@ -80,7 +98,8 @@ public class GuiasDeVenta {
                     : "El lote no está en la guía " + g.numero());
         }
         if (dia.isBefore(g.emitida())) {
-            throw invalido("La venta es anterior a la guía " + g.numero() + " (emitida el " + g.emitida() + ")");
+            throw invalido((traslado ? "El traslado" : "La venta") + " es anterior a la guía " + g.numero()
+                    + " (emitida el " + g.emitida() + ")");
         }
         if (dia.isAfter(g.vence())) {
             throw conflicto("La guía " + g.numero() + " venció el " + g.vence());

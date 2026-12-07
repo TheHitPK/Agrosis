@@ -35,7 +35,9 @@ public class EventoAnimal {
         NACIMIENTO, INGRESO, PESADA, SERVICIO, DIAGNOSTICO_PRENEZ, PARTO, DESTETE,
         CAMBIO_RODEO, VENTA, MUERTE, OBSERVACION, ANULACION,
         // Sanidad (fase 4)
-        VACUNACION, DESPARASITACION, TRATAMIENTO, REVISION;
+        VACUNACION, DESPARASITACION, TRATAMIENTO, REVISION,
+        /** Paso a otra finca del mismo cliente ({@code datos.destinoId}); se guarda con la finca de origen. */
+        TRASLADO;
 
         /**
          * Aplicación de un producto: se registra por sanidad.AplicacionSanitariaService,

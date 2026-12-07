@@ -40,11 +40,13 @@ public class ProduccionController {
     private final IdentificacionAnimalService identificacion;
     private final PesoFotoService pesoFoto;
     private final VentaVariosService ventas;
+    private final TrasladoService traslados;
 
     public ProduccionController(AnimalService animales, CatalogoProduccionService catalogo,
                                 IndicadoresPesoService indicadores, IdentificacionAnimalService identificacion,
-                                PesoFotoService pesoFoto, VentaVariosService ventas) {
+                                PesoFotoService pesoFoto, VentaVariosService ventas, TrasladoService traslados) {
         this.ventas = ventas;
+        this.traslados = traslados;
         this.identificacion = identificacion;
         this.pesoFoto = pesoFoto;
         this.animales = animales;
@@ -145,5 +147,13 @@ public class ProduccionController {
     public VentaVariosDtos.VentaVariosResultado venderVarios(@PathVariable UUID establecimientoId,
                                                             @Valid @RequestBody VentaVariosDtos.VentaVariosRequest req) {
         return ventas.vender(establecimientoId, req);
+    }
+
+    /** Traslado de animales a otra finca propia; todo o nada. Idempotente por {@code id}. */
+    @PostMapping("/establecimientos/{establecimientoId}/traslados")
+    @ResponseStatus(HttpStatus.CREATED)
+    public TrasladoDtos.TrasladoResultado trasladar(@PathVariable UUID establecimientoId,
+                                                    @Valid @RequestBody TrasladoDtos.TrasladoRequest req) {
+        return traslados.trasladar(establecimientoId, req);
     }
 }

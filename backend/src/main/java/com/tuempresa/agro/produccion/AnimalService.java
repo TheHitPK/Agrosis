@@ -28,6 +28,7 @@ import org.springframework.web.server.ResponseStatusException;
 import com.tuempresa.agro.config.AgroProperties;
 import com.tuempresa.agro.config.TenantContext;
 import com.tuempresa.agro.establecimiento.AccesoEstablecimiento;
+import com.tuempresa.agro.establecimiento.Establecimiento;
 import com.tuempresa.agro.produccion.EventoAnimal.Tipo;
 import com.tuempresa.agro.produccion.ProduccionDtos.Amamantando;
 import com.tuempresa.agro.produccion.ProduccionDtos.ComoPadre;
@@ -80,6 +81,9 @@ public class AnimalService {
             Map.entry(Tipo.VENTA, Set.of("precioUsd", "comprador", GuiasDeVenta.DATO_NUMERO, GuiasDeVenta.DATO_GUIA,
                     VentaVariosService.DATO_VENTA)),
             Map.entry(Tipo.MUERTE, Set.of("causa")),
+            // origenId no viene del cliente: lo pone el backend.
+            Map.entry(Tipo.TRASLADO, Set.of(ProyeccionAnimal.DATO_DESTINO, ProyeccionAnimal.DATO_RODEO,
+                    ProyeccionAnimal.DATO_TRASLADO, GuiasDeVenta.DATO_GUIA, GuiasDeVenta.DATO_NUMERO)),
             Map.entry(Tipo.ANULACION, Set.of(ProyeccionAnimal.DATO_EVENTO_ANULADO, "motivo")));
 
     private final AccesoEstablecimiento acceso;
@@ -334,6 +338,7 @@ public class AnimalService {
                 }
                 validarRodeo(uuid(rodeoId.toString()), a.getEstablecimientoId(), a.getClienteId());
             }
+            case TRASLADO -> validarTraslado(a, datos, fecha);
             case ANULACION -> {
                 Object eventoId = datos.get(ProyeccionAnimal.DATO_EVENTO_ANULADO);
                 if (eventoId == null) {
@@ -344,6 +349,9 @@ public class AnimalService {
                         .orElseThrow(() -> invalido("El evento a anular no existe en este animal"));
                 if (original.getTipo() == Tipo.ANULACION || original.getTipo().deAlta()) {
                     throw invalido("No se puede anular el alta ni otra anulación");
+                }
+                if (original.getTipo() == Tipo.TRASLADO) {
+                    validarAnulacionTraslado(a, original);
                 }
             }
             default -> {
@@ -378,6 +386,95 @@ public class AnimalService {
         datos.put(DATO_METODO, METODO_FOTO);
         datos.put("pesoMinKg", e.getPesoMinKg());
         datos.put("pesoMaxKg", e.getPesoMaxKg());
+    }
+
+    /**
+     * Paso a otra finca del mismo cliente. Hace falta poder escribir en las dos;
+     * el arete no puede repetirse en el destino y la historia no se reordena: el
+     * traslado va después del alta y del último traslado.
+     */
+    private void validarTraslado(Animal a, Map<String, Object> datos, Instant fecha) {
+        Object destino = datos.get(ProyeccionAnimal.DATO_DESTINO);
+        if (destino == null) {
+            throw invalido("Indica la finca de destino");
+        }
+        UUID destinoId = uuid(destino.toString());
+        if (destinoId.equals(a.getEstablecimientoId())) {
+            throw invalido("El animal ya está en esa finca");
+        }
+        if (a.getEstado() != Animal.Estado.ACTIVO) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "El animal ya fue dado de baja");
+        }
+        verificarFinca(destinoId, "La finca de destino no existe o no tienes acceso a ella");
+
+        List<EventoAnimal> historial =
+                eventos.findByClienteIdAndAnimalIdOrderByFechaDescRegistradoEnDesc(a.getClienteId(), a.getId());
+        Set<String> anulados = anulados(historial);
+        historial.stream()
+                .filter(e -> (e.getTipo().deAlta() || e.getTipo() == Tipo.TRASLADO)
+                        && !anulados.contains(e.getId().toString()))
+                .findFirst()
+                .filter(e -> !fecha.isAfter(e.getFecha()))
+                .ifPresent(e -> {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "El traslado tiene que ser posterior al "
+                            + (e.getTipo() == Tipo.TRASLADO ? "último traslado" : "alta") + " ("
+                            + e.getFecha().atZone(ZONA).toLocalDate() + ")");
+                });
+        if (animales.existeIdentificacion(destinoId, a.getEspecieId(), a.getIdentificacion())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "En la finca de destino ya hay un animal con la identificación " + a.getIdentificacion());
+        }
+        Object rodeoId = datos.get(ProyeccionAnimal.DATO_RODEO);
+        if (rodeoId != null) {
+            try {
+                validarRodeo(uuid(rodeoId.toString()), destinoId, a.getClienteId());
+            } catch (ResponseStatusException e) {
+                throw invalido("El rodeo no es de la finca de destino");
+            }
+        }
+        Object guiaId = datos.get(GuiasDeVenta.DATO_GUIA);
+        if (guiaId != null) {
+            datos.put(GuiasDeVenta.DATO_NUMERO, guias.validarTraslado(a.getClienteId(), a.getEstablecimientoId(),
+                    guiaId.toString(), a.getId(), fecha.atZone(ZONA).toLocalDate()));
+        }
+        datos.put(ProyeccionAnimal.DATO_ORIGEN, a.getEstablecimientoId().toString());
+        // Nombres legibles para el historial (como el número de la guía).
+        datos.put("fincaOrigen", em.find(Establecimiento.class, a.getEstablecimientoId()).getNombre());
+        datos.put("fincaDestino", em.find(Establecimiento.class, destinoId).getNombre());
+    }
+
+    /**
+     * Anular un traslado devuelve el animal a la finca anterior: hay que poder
+     * escribir en ella, que el arete siga libre allí y que no quede en un rodeo
+     * de la otra finca (si después se cambió de rodeo, se anula eso primero).
+     */
+    private void validarAnulacionTraslado(Animal a, EventoAnimal traslado) {
+        List<EventoAnimal> sinEl = eventos
+                .findByClienteIdAndAnimalIdOrderByFechaDescRegistradoEnDesc(a.getClienteId(), a.getId()).stream()
+                .filter(e -> !e.getId().equals(traslado.getId()))
+                .toList();
+        ProyeccionAnimal.Estado p = ProyeccionAnimal.calcular(sinEl);
+        if (p.rodeoId != null && rodeos.findByIdAndClienteId(p.rodeoId, a.getClienteId())
+                .filter(r -> r.getEstablecimientoId().equals(p.establecimientoId)).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Después del traslado se cambió de rodeo: anula primero ese cambio");
+        }
+        if (p.establecimientoId.equals(a.getEstablecimientoId())) {
+            return;
+        }
+        verificarFinca(p.establecimientoId, "No tienes acceso a la finca a la que volvería el animal");
+        if (animales.existeIdentificacion(p.establecimientoId, a.getEspecieId(), a.getIdentificacion())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "En la finca anterior ya hay otro animal con la identificación " + a.getIdentificacion());
+        }
+    }
+
+    private void verificarFinca(UUID establecimientoId, String mensaje) {
+        try {
+            acceso.verificarEscritura(establecimientoId);
+        } catch (ResponseStatusException e) {
+            throw new ResponseStatusException(e.getStatusCode(), mensaje);
+        }
     }
 
     private Animal registrarCria(Animal madre, CriaRequest c, Instant fecha, UsuarioActual u) {

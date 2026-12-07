@@ -47,7 +47,8 @@ public class Animal {
     @Column(name = "cliente_id", nullable = false, updatable = false)
     private UUID clienteId;
 
-    @Column(name = "establecimiento_id", nullable = false, updatable = false)
+    /** Finca actual: la del alta o la del último TRASLADO vigente (la fija {@link ProyeccionAnimal}). */
+    @Column(name = "establecimiento_id", nullable = false)
     private UUID establecimientoId;
 
     @Column(name = "especie_id", nullable = false, updatable = false)
@@ -174,6 +175,9 @@ public class Animal {
 
     /** Usado solo por {@link ProyeccionAnimal}. */
     void aplicarProyeccion(ProyeccionAnimal.Estado p) {
+        if (p.establecimientoId != null) {
+            this.establecimientoId = p.establecimientoId;
+        }
         this.rodeoId = p.rodeoId;
         this.estado = p.estado;
         this.fechaBaja = p.fechaBaja;

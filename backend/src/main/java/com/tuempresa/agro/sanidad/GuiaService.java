@@ -202,7 +202,9 @@ public class GuiaService {
             int conVenta = v.animales().getOrDefault(g.getId(), Set.of()).size()
                     + v.lotes().getOrDefault(g.getId(), Map.of()).size();
             if (conVenta > 0) {
-                throw conflicto("Hay ventas registradas con esta guía: anúlalas primero");
+                throw conflicto(g.getMotivo() == GuiaMovilizacion.Motivo.TRASLADO
+                        ? "Hay traslados registrados con esta guía: anúlalos primero"
+                        : "Hay ventas registradas con esta guía: anúlalas primero");
             }
             g.anular(motivo.trim());
         }
@@ -292,7 +294,10 @@ public class GuiaService {
                 .stream().collect(Collectors.groupingBy(GuiaMovilizacionItem::getGuiaId));
     }
 
-    /** Ventas vigentes (no anuladas) hechas con cada guía: animales vendidos y cantidad por lote. */
+    /**
+     * Ventas vigentes (no anuladas) hechas con cada guía: animales vendidos y cantidad por lote.
+     * En una guía de TRASLADO, los animales trasladados con ella cuentan igual.
+     */
     private record Ventas(Map<UUID, Set<UUID>> animales, Map<UUID, Map<UUID, Integer>> lotes) {
     }
 
@@ -304,7 +309,8 @@ public class GuiaService {
         Map<UUID, Set<UUID>> porAnimal = new HashMap<>();
         jdbc.sql("""
                         SELECT e.datos ->> 'guiaId', e.animal_id FROM evento_animal e
-                        WHERE e.cliente_id = :cliente AND e.tipo = 'VENTA' AND e.datos ->> 'guiaId' IN (:ids)
+                        WHERE e.cliente_id = :cliente AND e.tipo IN ('VENTA', 'TRASLADO')
+                          AND e.datos ->> 'guiaId' IN (:ids)
                           AND NOT EXISTS (
                               SELECT 1 FROM evento_animal an
                               WHERE an.cliente_id = e.cliente_id AND an.animal_id = e.animal_id

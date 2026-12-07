@@ -34,9 +34,15 @@ public final class ProyeccionAnimal {
     public static final String DATO_APETITO = "apetito";
     /** En SERVICIO: el toro (animal) que sirvió. */
     public static final String DATO_TORO = "toroId";
+    /** En TRASLADO: finca de destino, finca de origen (la pone el backend) y traslado que agrupa a varios. */
+    public static final String DATO_DESTINO = "destinoId";
+    public static final String DATO_ORIGEN = "origenId";
+    public static final String DATO_TRASLADO = "trasladoId";
 
     /** Estado mutable usado solo durante el cálculo. */
     public static final class Estado {
+        /** Finca actual: la del alta y luego la del último traslado. */
+        UUID establecimientoId;
         UUID rodeoId;
         Animal.Estado estado = Animal.Estado.ACTIVO;
         Instant fechaBaja;
@@ -79,7 +85,16 @@ public final class ProyeccionAnimal {
             s.pesoKg = e.getPesoKg();
             s.fechaPeso = e.getFecha();
         }
+        if (e.getTipo().deAlta()) {
+            s.establecimientoId = e.getEstablecimientoId();
+        }
         switch (e.getTipo()) {
+            case TRASLADO -> {
+                // En la finca nueva entra al rodeo indicado o a ninguno (los rodeos son de cada finca).
+                s.establecimientoId = UUID.fromString(e.dato(DATO_DESTINO));
+                String rodeo = e.dato(DATO_RODEO);
+                s.rodeoId = rodeo == null ? null : UUID.fromString(rodeo);
+            }
             case NACIMIENTO, INGRESO, CAMBIO_RODEO -> {
                 String rodeo = e.dato(DATO_RODEO);
                 if (rodeo != null || e.getTipo() == Tipo.CAMBIO_RODEO) {

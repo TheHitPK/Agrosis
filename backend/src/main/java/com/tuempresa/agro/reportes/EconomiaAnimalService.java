@@ -10,9 +10,11 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
@@ -160,32 +162,105 @@ public class EconomiaAnimalService {
     // Cálculo
     // ------------------------------------------------------------------
 
+    /**
+     * Cálculo de la finca con el costo completo de sus animales: si alguno llegó
+     * trasladado de otra finca propia, se le suma su parte de los gastos de allá
+     * por los días que estuvo.
+     */
     private Calculo calcular(UUID clienteId, UUID establecimientoId) {
-        LocalDate hoy = LocalDate.now(Periodo.ZONA);
-        Calculo c = new Calculo(hoy, preciosPorCategoria(clienteId));
-        c.animales = animales.findByClienteIdAndEstablecimientoIdOrderByIdentificacion(clienteId, establecimientoId);
+        Map<UUID, List<Traslado>> traslados = traslados(clienteId);
+        Calculo c = reparto(clienteId, establecimientoId, traslados);
+        Set<UUID> otras = new HashSet<>();
+        for (Animal a : c.animales) {
+            c.tramos(a).forEach(t -> otras.add(t.finca()));
+        }
+        otras.remove(establecimientoId);
+        for (UUID otra : otras) {
+            Calculo o = reparto(clienteId, otra, traslados);
+            for (Animal a : c.animales) {
+                Map<CategoriaGasto, BigDecimal> alla = o.parte.get(a.getId());
+                if (alla != null) {
+                    Map<CategoriaGasto, BigDecimal> suya =
+                            c.parte.computeIfAbsent(a.getId(), k -> new EnumMap<>(CategoriaGasto.class));
+                    alla.forEach((cat, monto) -> suya.merge(cat, monto, BigDecimal::add));
+                }
+            }
+        }
+        return c;
+    }
 
-        // Fecha de alta de cada animal (nacimiento o ingreso).
+    /** Traslados vigentes (no anulados) del cliente, por animal y en orden. */
+    private Map<UUID, List<Traslado>> traslados(UUID clienteId) {
+        Map<UUID, List<Traslado>> m = new HashMap<>();
         jdbc.sql("""
-                SELECT animal_id, min(fecha) FROM evento_animal
-                WHERE cliente_id = :c AND establecimiento_id = :f AND tipo IN ('NACIMIENTO', 'INGRESO')
-                GROUP BY animal_id
-                """).param("c", clienteId).param("f", establecimientoId)
-                .query((rs, i) -> c.alta.put(rs.getObject(1, UUID.class),
-                        dia(rs.getObject(2, OffsetDateTime.class).toInstant())))
+                SELECT e.animal_id, e.fecha, e.datos ->> 'destinoId'
+                FROM evento_animal e
+                WHERE e.cliente_id = :c AND e.tipo = 'TRASLADO'
+                  AND NOT EXISTS (SELECT 1 FROM evento_animal x
+                                  WHERE x.cliente_id = e.cliente_id AND x.animal_id = e.animal_id
+                                    AND x.tipo = 'ANULACION' AND x.datos ->> 'eventoId' = e.id::text)
+                ORDER BY e.fecha, e.registrado_en
+                """).param("c", clienteId)
+                .query((rs, i) -> m.computeIfAbsent(rs.getObject(1, UUID.class), k -> new ArrayList<>())
+                        .add(new Traslado(dia(rs.getObject(2, OffsetDateTime.class).toInstant()),
+                                UUID.fromString(rs.getString(3)))))
+                .list();
+        return m;
+    }
+
+    /**
+     * Animales que pasaron días en la finca: los que están hoy y los que se
+     * trasladaron desde o hacia ella.
+     */
+    private static final String PRESENTES = """
+            (SELECT id FROM animal WHERE cliente_id = :c AND establecimiento_id = :f
+             UNION
+             SELECT animal_id FROM evento_animal
+             WHERE cliente_id = :c AND tipo = 'TRASLADO'
+               AND (datos ->> 'destinoId' = :fs OR datos ->> 'origenId' = :fs))""";
+
+    /** Reparto de los gastos de una finca entre los animales que estuvieron en ella. */
+    private Calculo reparto(UUID clienteId, UUID establecimientoId, Map<UUID, List<Traslado>> traslados) {
+        LocalDate hoy = LocalDate.now(Periodo.ZONA);
+        Calculo c = new Calculo(hoy, preciosPorCategoria(clienteId), establecimientoId, traslados);
+        c.animales = animales.findByClienteIdAndEstablecimientoIdOrderByIdentificacion(clienteId, establecimientoId);
+        Set<UUID> actuales = new HashSet<>();
+        c.animales.forEach(a -> actuales.add(a.getId()));
+        List<UUID> movidos = jdbc.sql("SELECT DISTINCT x.id FROM " + PRESENTES + " AS x(id)")
+                .param("c", clienteId).param("f", establecimientoId).param("fs", establecimientoId.toString())
+                .query(UUID.class).list().stream().filter(id -> !actuales.contains(id)).toList();
+        c.presentes = new ArrayList<>(c.animales);
+        if (!movidos.isEmpty()) {
+            c.presentes.addAll(animales.findByClienteIdAndIdIn(clienteId, movidos));
+        }
+
+        // Alta de cada animal (nacimiento o ingreso) y la finca donde fue.
+        jdbc.sql("""
+                SELECT DISTINCT ON (animal_id) animal_id, fecha, establecimiento_id FROM evento_animal
+                WHERE cliente_id = :c AND tipo IN ('NACIMIENTO', 'INGRESO') AND animal_id IN\s""" + PRESENTES + """
+
+                ORDER BY animal_id, fecha
+                """).param("c", clienteId).param("f", establecimientoId).param("fs", establecimientoId.toString())
+                .query((rs, i) -> {
+                    UUID id = rs.getObject(1, UUID.class);
+                    c.alta.put(id, dia(rs.getObject(2, OffsetDateTime.class).toInstant()));
+                    c.fincaAlta.put(id, rs.getObject(3, UUID.class));
+                    return id;
+                })
                 .list();
 
-        // Sanidad aplicada (sin las aplicaciones anuladas).
+        // Sanidad aplicada (sin las aplicaciones anuladas), en cualquier finca: es del animal.
         jdbc.sql("""
                 SELECT e.animal_id, sum((e.datos ->> 'costoUsd')::numeric)
                 FROM evento_animal e
-                WHERE e.cliente_id = :c AND e.establecimiento_id = :f
+                WHERE e.cliente_id = :c AND e.animal_id IN\s""" + PRESENTES + """
+
                   AND e.tipo IN ('VACUNACION', 'DESPARASITACION', 'TRATAMIENTO') AND e.datos ->> 'costoUsd' IS NOT NULL
                   AND NOT EXISTS (SELECT 1 FROM evento_animal x
                                   WHERE x.cliente_id = e.cliente_id AND x.animal_id = e.animal_id
                                     AND x.tipo = 'ANULACION' AND x.datos ->> 'eventoId' = e.id::text)
                 GROUP BY e.animal_id
-                """).param("c", clienteId).param("f", establecimientoId)
+                """).param("c", clienteId).param("f", establecimientoId).param("fs", establecimientoId.toString())
                 .query((rs, i) -> c.sanidad.put(rs.getObject(1, UUID.class), rs.getBigDecimal(2)))
                 .list();
 
@@ -193,12 +268,14 @@ public class EconomiaAnimalService {
         jdbc.sql("""
                 SELECT DISTINCT ON (e.animal_id) e.animal_id, (e.datos ->> 'precioUsd')::numeric
                 FROM evento_animal e
-                WHERE e.cliente_id = :c AND e.establecimiento_id = :f AND e.tipo = 'VENTA'
+                WHERE e.cliente_id = :c AND e.animal_id IN\s""" + PRESENTES + """
+
+                  AND e.tipo = 'VENTA'
                   AND NOT EXISTS (SELECT 1 FROM evento_animal x
                                   WHERE x.cliente_id = e.cliente_id AND x.animal_id = e.animal_id
                                     AND x.tipo = 'ANULACION' AND x.datos ->> 'eventoId' = e.id::text)
                 ORDER BY e.animal_id, e.fecha DESC
-                """).param("c", clienteId).param("f", establecimientoId)
+                """).param("c", clienteId).param("f", establecimientoId).param("fs", establecimientoId.toString())
                 .query((rs, i) -> {
                     BigDecimal precio = rs.getBigDecimal(2);
                     if (precio != null) {
@@ -244,12 +321,26 @@ public class EconomiaAnimalService {
     /** Clave de los gastos de toda la finca (sin rodeo) en {@link Calculo#porMes}. */
     private static final UUID FINCA = new UUID(0, 0);
 
+    /** Traslado vigente de un animal: desde ese día está en {@code destino}. */
+    private record Traslado(LocalDate dia, UUID destino) {
+    }
+
+    /** Días [desde, hasta) que un animal pasó en una finca. */
+    private record Tramo(UUID finca, LocalDate desde, LocalDate hastaExcl) {
+    }
+
     /** Estado intermedio del cálculo de una finca. */
     private static final class Calculo {
         final LocalDate hoy;
         final Map<String, BigDecimal> precios;
+        final UUID finca;
+        final Map<UUID, List<Traslado>> traslados;
+        /** Los que están hoy en la finca (los que se listan). */
         List<Animal> animales = List.of();
+        /** Los que pasaron días en la finca: los de hoy y los que se fueron trasladados. */
+        List<Animal> presentes = List.of();
         final Map<UUID, LocalDate> alta = new HashMap<>();
+        final Map<UUID, UUID> fincaAlta = new HashMap<>();
         final Map<UUID, BigDecimal> sanidad = new HashMap<>();
         final Map<UUID, BigDecimal> venta = new HashMap<>();
         /** Parte de los gastos de cada animal, por categoría (sin redondear). */
@@ -258,9 +349,25 @@ public class EconomiaAnimalService {
         final Map<LocalDate, Map<UUID, Map<CategoriaGasto, BigDecimal>>> porMes = new LinkedHashMap<>();
         BigDecimal sinRepartir = BigDecimal.ZERO;
 
-        Calculo(LocalDate hoy, Map<String, BigDecimal> precios) {
+        Calculo(LocalDate hoy, Map<String, BigDecimal> precios, UUID finca, Map<UUID, List<Traslado>> traslados) {
             this.hoy = hoy;
             this.precios = precios;
+            this.finca = finca;
+            this.traslados = traslados;
+        }
+
+        /** Por dónde pasó el animal: la finca del alta y después cada traslado (el día del traslado ya es del destino). */
+        List<Tramo> tramos(Animal a) {
+            List<Tramo> tramos = new ArrayList<>();
+            UUID donde = fincaAlta.getOrDefault(a.getId(), a.getEstablecimientoId());
+            LocalDate desde = desde(a);
+            for (Traslado t : traslados.getOrDefault(a.getId(), List.of())) {
+                tramos.add(new Tramo(donde, desde, t.dia()));
+                donde = t.destino();
+                desde = t.dia();
+            }
+            tramos.add(new Tramo(donde, desde, hastaExcl(a)));
+            return tramos;
         }
 
         /** Días del animal en la finca: desde el alta hasta la baja (o hasta hoy, incluido). */
@@ -274,7 +381,7 @@ public class EconomiaAnimalService {
 
         /** Gasto imputado a un animal: es todo suyo. */
         void directo(UUID animalId, CategoriaGasto cat, BigDecimal monto) {
-            if (animales.stream().noneMatch(a -> a.getId().equals(animalId))) {
+            if (presentes.stream().noneMatch(a -> a.getId().equals(animalId))) {
                 sinRepartir = sinRepartir.add(monto); // ya no está en esta finca
                 return;
             }
@@ -294,11 +401,16 @@ public class EconomiaAnimalService {
             LocalDate finMes = mes.plusMonths(1);
             Map<UUID, Long> dias = new HashMap<>();
             long total = 0;
-            for (Animal a : animales) {
+            for (Animal a : presentes) {
                 if (rodeoId != null && !rodeoId.equals(a.getRodeoId())) {
                     continue;
                 }
-                long d = solape(desde(a), hastaExcl(a), mes, finMes);
+                long d = 0;
+                for (Tramo t : tramos(a)) {
+                    if (t.finca().equals(finca)) {
+                        d += solape(t.desde(), t.hastaExcl(), mes, finMes);
+                    }
+                }
                 if (d > 0) {
                     dias.put(a.getId(), d);
                     total += d;
