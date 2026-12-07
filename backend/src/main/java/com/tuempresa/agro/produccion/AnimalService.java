@@ -140,6 +140,19 @@ public class AnimalService {
     @Transactional
     public AnimalDetalle crear(UUID establecimientoId, AnimalRequest r) {
         UsuarioActual u = acceso.verificarEscritura(establecimientoId);
+        if (r.id() != null) {
+            // Reintento de un alta hecha sin señal: devuelve el animal ya creado.
+            var previo = animales.findById(r.id());
+            if (previo.isPresent()) {
+                Animal a = previo.get();
+                if (!a.getClienteId().equals(u.clienteId()) || !a.getIdentificacion()
+                        .equals(r.identificacion().trim().toUpperCase())) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "Ese id de animal ya existe");
+                }
+                acceso.verificarLectura(a.getEstablecimientoId()); // pudo trasladarse después
+                return armarDetalle(a);
+            }
+        }
         short especieId = r.especieId() != null ? r.especieId() : Especie.BOVINO;
         Especie especie = especies.findById(especieId)
                 .orElseThrow(() -> invalido("Especie inexistente"));
@@ -176,7 +189,7 @@ public class AnimalService {
             throw invalido("Los partos previos solo aplican a hembras compradas o de inventario inicial");
         }
 
-        Animal a = nuevoAnimal(u.clienteId(), establecimientoId, especieId, r.razaId(), r.identificacion(),
+        Animal a = nuevoAnimal(r.id(), u.clienteId(), establecimientoId, especieId, r.razaId(), r.identificacion(),
                 r.nombre(), r.sexo(), r.fechaNacimiento(), madre, null, r.origen());
         if (r.costoInicialUsd() != null) {
             if (r.origen() == Animal.Origen.NACIMIENTO) {
@@ -480,7 +493,7 @@ public class AnimalService {
     private Animal registrarCria(Animal madre, CriaRequest c, Instant fecha, UsuarioActual u) {
         Integer razaId = c.razaId() != null ? c.razaId() : (madre.getRaza() != null ? madre.getRaza().getId() : null);
         LocalDate nacimiento = fecha.atZone(ZONA).toLocalDate();
-        Animal cria = nuevoAnimal(madre.getClienteId(), madre.getEstablecimientoId(), madre.getEspecieId(), razaId,
+        Animal cria = nuevoAnimal(null, madre.getClienteId(), madre.getEstablecimientoId(), madre.getEspecieId(), razaId,
                 c.identificacion(), null, c.sexo(), nacimiento, madre, padreProbable(madre, fecha),
                 Animal.Origen.NACIMIENTO);
 
@@ -527,7 +540,7 @@ public class AnimalService {
     // Auxiliares
     // ------------------------------------------------------------------
 
-    private Animal nuevoAnimal(UUID clienteId, UUID establecimientoId, short especieId, Integer razaId,
+    private Animal nuevoAnimal(UUID id, UUID clienteId, UUID establecimientoId, short especieId, Integer razaId,
                                String identificacion, String nombre, Animal.Sexo sexo, LocalDate nacimiento,
                                Animal madre, UUID padreId, Animal.Origen origen) {
         String ident = identificacion.trim().toUpperCase();
@@ -542,7 +555,7 @@ public class AnimalService {
                             && (rz.getClienteId() == null || rz.getClienteId().equals(clienteId)))
                     .orElseThrow(() -> invalido("Raza inexistente para esta especie"));
         }
-        Animal a = new Animal(clienteId, establecimientoId, especieId, raza, ident,
+        Animal a = new Animal(id, clienteId, establecimientoId, especieId, raza, ident,
                 nombre == null || nombre.isBlank() ? null : nombre.trim(), sexo, nacimiento,
                 madre == null ? null : madre.getId(), padreId, origen);
         em.persist(a);

@@ -65,7 +65,9 @@ public final class ProduccionDtos {
             /** Solo hembras compradas o de inventario inicial: partos antes de llegar a la finca. */
             @PositiveOrZero @Max(25) Integer partosPrevios,
             /** Compra: precio pagado; inventario inicial: valor asignado. No aplica a nacidos en la finca. */
-            @PositiveOrZero @DecimalMax("1000000") BigDecimal costoInicialUsd) {
+            @PositiveOrZero @DecimalMax("1000000") BigDecimal costoInicialUsd,
+            /** Opcional: lo genera la app para el alta sin señal; reenviarla devuelve el mismo animal. */
+            UUID id) {
     }
 
     public record AnimalRef(UUID id, String identificacion, String nombre) {

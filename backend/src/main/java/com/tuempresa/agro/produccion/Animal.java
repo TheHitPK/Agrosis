@@ -10,8 +10,6 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
@@ -40,8 +38,8 @@ public class Animal {
     public enum EstadoReproductivo { VACIA, SERVIDA, PRENADA }
 
     // ---- Identidad ----
+    /** Lo puede generar la app (alta sin señal, idempotente); si no, se genera en el alta. */
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
     @Column(name = "cliente_id", nullable = false, updatable = false)
@@ -157,8 +155,9 @@ public class Animal {
 
     public BigDecimal getCostoInicialUsd() { return costoInicialUsd; }
 
-    public Animal(UUID clienteId, UUID establecimientoId, Short especieId, Raza raza, String identificacion,
+    public Animal(UUID id, UUID clienteId, UUID establecimientoId, Short especieId, Raza raza, String identificacion,
                   String nombre, Sexo sexo, LocalDate fechaNacimiento, UUID madreId, UUID padreId, Origen origen) {
+        this.id = id != null ? id : UUID.randomUUID();
         this.clienteId = clienteId;
         this.establecimientoId = establecimientoId;
         this.especieId = especieId;

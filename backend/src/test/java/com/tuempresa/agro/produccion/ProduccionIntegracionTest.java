@@ -107,6 +107,31 @@ class ProduccionIntegracionTest extends IntegracionBase {
     }
 
     @Test
+    void altaSinSenalConIdDeLaAppEsIdempotente() {
+        String id = UUID.randomUUID().toString();
+        Map<String, Object> body = new HashMap<>(Map.of("id", id, "identificacion", "v-600", "sexo", "H",
+                "origen", "COMPRA", "fechaIngreso", haceDias(2), "pesoKg", 380));
+        assertThat(idAnimal(post(token, rutaFinca("/animales"), body))).isEqualTo(id);
+        // Un evento que iba detrás en la cola, con el id que generó la app.
+        evento(id, Map.of("id", UUID.randomUUID().toString(), "tipo", "PESADA", "fecha", haceDias(1), "pesoKg", 390));
+
+        // El reenvío (no llegó la respuesta) devuelve el mismo animal, sin duplicar el ingreso.
+        Map<String, Object> det = post(token, rutaFinca("/animales"), body);
+        assertThat(idAnimal(det)).isEqualTo(id);
+        assertThat(eventos(det)).filteredOn(e -> "INGRESO".equals(e.get("tipo"))).hasSize(1);
+        assertThat(animal(det).get("pesoActualKg")).isEqualTo(390.0);
+        assertThat(getLista(token, rutaFinca("/animales"))).filteredOn(a -> "V-600".equals(a.get("identificacion")))
+                .hasSize(1);
+
+        // El mismo id con otro arete es otro animal: choca.
+        body.put("identificacion", "V-601");
+        assertThat(postFallido(token, rutaFinca("/animales"), body)).isEqualTo(HttpStatus.CONFLICT);
+        // Sin id se sigue generando en el servidor.
+        body.remove("id");
+        assertThat(idAnimal(post(token, rutaFinca("/animales"), body))).isNotEqualTo(id);
+    }
+
+    @Test
     void anulacionRevierteElEfectoSinBorrarElEvento() {
         String id = idAnimal(crearVaca("V-500", null));
         Map<String, Object> det = evento(id, Map.of("tipo", "MUERTE", "fecha", haceDias(1),
