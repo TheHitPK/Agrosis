@@ -203,7 +203,10 @@ enum TipoVenta { animal, lote, huevos }
 
 class Venta {
   Venta.desdeJson(Map<String, dynamic> j)
-      : fecha = DateTime.parse(j['fecha'] as String),
+      : eventoId = j['eventoId'] as String? ?? '',
+        notaId = j['notaId'] as String?,
+        notaNumero = j['notaNumero'] as String?,
+        fecha = DateTime.parse(j['fecha'] as String),
         tipo = switch (j['tipo']) { 'LOTE' => TipoVenta.lote, 'HUEVOS' => TipoVenta.huevos, _ => TipoVenta.animal },
         animalId = j['animalId'] as String?,
         loteId = j['loteId'] as String?,
@@ -215,6 +218,13 @@ class Venta {
         precioUsd = (j['precioUsd'] as num?)?.toDouble(),
         comprador = j['comprador'] as String?,
         guiaMovilizacion = j['guiaMovilizacion'] as String?;
+
+  /// El evento VENTA / VENTA_HUEVOS.
+  final String eventoId;
+
+  /// Nota de entrega vigente que la respalda (null si no tiene).
+  final String? notaId;
+  final String? notaNumero;
 
   final DateTime fecha;
   final TipoVenta tipo;

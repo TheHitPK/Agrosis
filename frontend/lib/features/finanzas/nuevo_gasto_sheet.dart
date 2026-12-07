@@ -162,7 +162,7 @@ class _FormularioGastoState extends State<_FormularioGasto> {
   }
 
   Future<void> _nuevoProveedor() async {
-    final creado = await showDialog<Contacto>(context: context, builder: (_) => _DialogoProveedor(api: widget.api));
+    final creado = await showDialog<Contacto>(context: context, builder: (_) => DialogoContacto(api: widget.api));
     if (creado != null && mounted) {
       setState(() {
         _proveedores = [..._proveedores, creado]..sort((a, b) => a.nombre.compareTo(b.nombre));
@@ -593,16 +593,20 @@ class _FormularioGastoState extends State<_FormularioGasto> {
 String fechaIsoGasto(DateTime d) =>
     '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
-class _DialogoProveedor extends StatefulWidget {
-  const _DialogoProveedor({required this.api});
+/// Alta rápida de un contacto: proveedor (gastos) o cliente (notas de entrega).
+class DialogoContacto extends StatefulWidget {
+  const DialogoContacto({super.key, required this.api, this.cliente = false});
+
+  /// true = cliente que compra; false = proveedor.
+  final bool cliente;
 
   final ApiClient api;
 
   @override
-  State<_DialogoProveedor> createState() => _DialogoProveedorState();
+  State<DialogoContacto> createState() => _DialogoContactoState();
 }
 
-class _DialogoProveedorState extends State<_DialogoProveedor> {
+class _DialogoContactoState extends State<DialogoContacto> {
   final _form = GlobalKey<FormState>();
   final _nombre = TextEditingController();
   final _rif = TextEditingController();
@@ -626,7 +630,7 @@ class _DialogoProveedorState extends State<_DialogoProveedor> {
     });
     try {
       final r = await widget.api.post('/api/contactos', {
-        'tipo': 'PROVEEDOR',
+        'tipo': widget.cliente ? 'CLIENTE' : 'PROVEEDOR',
         'nombre': _nombre.text.trim(),
         if (_rif.text.trim().isNotEmpty) 'rif': _rif.text.trim(),
         if (_telefono.text.trim().isNotEmpty) 'telefono': _telefono.text.trim(),
@@ -645,7 +649,7 @@ class _DialogoProveedorState extends State<_DialogoProveedor> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Nuevo proveedor'),
+      title: Text(widget.cliente ? 'Nuevo cliente' : 'Nuevo proveedor'),
       content: Form(
         key: _form,
         child: Column(

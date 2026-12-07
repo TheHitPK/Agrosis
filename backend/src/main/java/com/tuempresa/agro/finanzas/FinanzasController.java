@@ -28,6 +28,9 @@ import com.tuempresa.agro.finanzas.FinanzasDtos.ContactoDto;
 import com.tuempresa.agro.finanzas.FinanzasDtos.ContactoRequest;
 import com.tuempresa.agro.finanzas.FinanzasDtos.GastoDto;
 import com.tuempresa.agro.finanzas.FinanzasDtos.GastoRequest;
+import com.tuempresa.agro.finanzas.FinanzasDtos.NotaEntregaDto;
+import com.tuempresa.agro.finanzas.FinanzasDtos.NotaEntregaRequest;
+import com.tuempresa.agro.finanzas.FinanzasDtos.NotaResumenDto;
 import com.tuempresa.agro.finanzas.FinanzasDtos.ResumenFinanciero;
 import com.tuempresa.agro.finanzas.FinanzasDtos.VentaDto;
 import com.tuempresa.agro.reportes.Periodo;
@@ -40,10 +43,12 @@ public class FinanzasController {
 
     private final GastoService gastos;
     private final ResumenFinancieroService resumen;
+    private final NotaEntregaService notas;
 
-    public FinanzasController(GastoService gastos, ResumenFinancieroService resumen) {
+    public FinanzasController(GastoService gastos, ResumenFinancieroService resumen, NotaEntregaService notas) {
         this.gastos = gastos;
         this.resumen = resumen;
+        this.notas = notas;
     }
 
     // ---- Contactos ----
@@ -104,6 +109,29 @@ public class FinanzasController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate desde,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate hasta) {
         return resumen.ventas(establecimientoId, desde, hasta);
+    }
+
+    // ---- Notas de entrega (no fiscales) ----
+    @GetMapping("/finanzas/notas")
+    public List<NotaResumenDto> notas(@RequestParam(required = false) UUID establecimientoId,
+                                      @RequestParam(defaultValue = "false") boolean incluirAnuladas) {
+        return notas.listar(establecimientoId, incluirAnuladas);
+    }
+
+    @PostMapping("/finanzas/notas")
+    @ResponseStatus(HttpStatus.CREATED)
+    public NotaEntregaDto emitirNota(@Valid @RequestBody NotaEntregaRequest req) {
+        return notas.emitir(req);
+    }
+
+    @GetMapping("/finanzas/notas/{id}")
+    public NotaEntregaDto nota(@PathVariable UUID id) {
+        return notas.detalle(id);
+    }
+
+    @PostMapping("/finanzas/notas/{id}/anular")
+    public NotaEntregaDto anularNota(@PathVariable UUID id, @Valid @RequestBody AnularRequest req) {
+        return notas.anular(id, req.motivo());
     }
 
     @GetMapping("/finanzas/resumen")

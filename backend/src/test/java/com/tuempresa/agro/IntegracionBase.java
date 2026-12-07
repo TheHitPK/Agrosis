@@ -153,4 +153,14 @@ public abstract class IntegracionBase {
         }
         throw new AssertionError("Se esperaba un error HTTP en POST " + uri);
     }
+
+    /** Ejecuta un GET que debe fallar y devuelve el código HTTP. */
+    protected HttpStatusCode getFallido(String token, String uri) {
+        try {
+            get(token, uri);
+        } catch (HttpClientErrorException e) {
+            return e.getStatusCode();
+        }
+        throw new AssertionError("Se esperaba un error HTTP en GET " + uri);
+    }
 }

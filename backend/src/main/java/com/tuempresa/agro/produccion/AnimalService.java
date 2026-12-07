@@ -399,6 +399,9 @@ public class AnimalService {
                 if (original.getTipo() == Tipo.TRASLADO) {
                     validarAnulacionTraslado(a, original);
                 }
+                if (original.getTipo() == Tipo.VENTA) {
+                    guias.verificarSinNotaDeEntrega(a.getClienteId(), original.getId());
+                }
             }
             default -> {
                 // VENTA, MUERTE, PARTO, DESTETE, OBSERVACION: sin datos obligatorios.

@@ -124,6 +124,58 @@ public final class FinanzasDtos {
     /** Qué se vendió: un animal, animales de un lote o huevos de un lote de postura. */
     public enum TipoVenta { ANIMAL, LOTE, HUEVOS }
 
+    // ---------- Notas de entrega (no fiscales) ----------
+    public record NotaEntregaRequest(
+            /** Lo genera la app: reenviar no crea otra nota. */
+            @NotNull UUID id,
+            @NotNull UUID establecimientoId,
+            @NotNull UUID contactoId,
+            /** Null = hoy. */
+            LocalDate fecha,
+            /** Bs por USD, para mostrar el equivalente (opcional). */
+            @Positive BigDecimal tasaBcv,
+            /** Las ventas que respalda (eventos VENTA / VENTA_HUEVOS). */
+            @NotEmpty @Size(max = 200) List<@NotNull UUID> eventoIds,
+            @Size(max = 300) String direccion,
+            @Size(max = 1000) String observacion) {
+    }
+
+    public record LineaNotaDto(int linea, UUID eventoId, TipoVenta origen, String descripcion, int cantidad,
+                               BigDecimal pesoKg, BigDecimal montoUsd, BigDecimal montoBs) {
+    }
+
+    public record NotaEntregaDto(
+            UUID id,
+            /** "NE-000012". */
+            String numero,
+            LocalDate fecha,
+            /** EMITIDA o ANULADA. */
+            String estado,
+            String motivoAnulacion,
+            UUID establecimientoId,
+            String finca,
+            /** Municipio y estado de la finca, si los tiene. */
+            String fincaUbicacion,
+            String emisor,
+            String emisorRif,
+            UUID contactoId,
+            String receptor,
+            String receptorRif,
+            String receptorTelefono,
+            String receptorDireccion,
+            BigDecimal tasaBcv,
+            BigDecimal totalUsd,
+            /** Null sin tasa. */
+            BigDecimal totalBs,
+            String observacion,
+            List<LineaNotaDto> lineas,
+            Instant creadoEn) {
+    }
+
+    public record NotaResumenDto(UUID id, String numero, LocalDate fecha, String estado, UUID establecimientoId,
+                                 String finca, String receptor, BigDecimal totalUsd, int lineas) {
+    }
+
     public record VentaDto(
             UUID eventoId,
             Instant fecha,
@@ -141,7 +193,10 @@ public final class FinanzasDtos {
             /** Null en ventas de animales. */
             UUID loteId,
             /** Cabezas (1 en un animal) o huevos. */
-            int cantidad) {
+            int cantidad,
+            /** Nota de entrega vigente que la respalda (null si no tiene). */
+            UUID notaId,
+            String notaNumero) {
     }
 
     // ---------- Resumen ----------

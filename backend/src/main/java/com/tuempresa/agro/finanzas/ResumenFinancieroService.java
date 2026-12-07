@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
@@ -34,7 +35,7 @@ public class ResumenFinancieroService {
 
     /** Ventas de animales y de lotes (animales o huevos), sin las anuladas. {@code %1$s}: filtro de finca. */
     private static final String SQL_VENTAS = """
-            SELECT * FROM (
+            SELECT v.*, n.id AS nota_id, n.numero AS nota_numero FROM (
                 SELECT e.id AS evento_id, e.fecha, e.animal_id, NULL::uuid AS lote_id, 'ANIMAL' AS tipo,
                        a.identificacion, a.nombre AS nombre_animal, e.establecimiento_id, e.peso_kg, 1 AS cantidad,
                        CASE WHEN jsonb_typeof(e.datos -> 'precioUsd') = 'number'
@@ -68,7 +69,10 @@ public class ResumenFinancieroService {
                         AND an.tipo = 'ANULACION' AND an.datos ->> 'eventoId' = e.id::text)
                   %1$s
             ) v
-            ORDER BY v.fecha DESC
+            LEFT JOIN nota_entrega_item ni
+                   ON ni.cliente_id = :cliente AND ni.evento_id = v.evento_id AND NOT ni.anulada
+            LEFT JOIN nota_entrega n ON n.id = ni.nota_id AND n.cliente_id = :cliente
+            ORDER BY v.fecha DESC, v.identificacion
             """;
 
     private static final String SQL_GASTOS = """
@@ -218,6 +222,22 @@ public class ResumenFinancieroService {
         if (establecimientoId != null) {
             q = q.param("est", establecimientoId);
         }
+        return mapearVentas(q);
+    }
+
+    /** Las ventas vigentes con esos ids de evento (de cualquier fecha), para las notas de entrega. */
+    List<VentaDto> ventasPorEvento(UUID clienteId, Collection<UUID> eventoIds) {
+        if (eventoIds.isEmpty()) {
+            return List.of();
+        }
+        return mapearVentas(jdbc.sql(SQL_VENTAS.formatted("AND e.id IN (:ids)"))
+                .param("cliente", clienteId)
+                .param("desde", inicioDelDia(LocalDate.of(1990, 1, 1)))
+                .param("hasta", inicioDelDia(LocalDate.now(Periodo.ZONA).plusYears(1)))
+                .param("ids", eventoIds));
+    }
+
+    private static List<VentaDto> mapearVentas(JdbcClient.StatementSpec q) {
         return q.query((rs, i) -> new VentaDto(
                 rs.getObject("evento_id", UUID.class),
                 rs.getObject("fecha", OffsetDateTime.class).toInstant(),
@@ -231,7 +251,10 @@ public class ResumenFinancieroService {
                 rs.getString("guia_movilizacion"),
                 FinanzasDtos.TipoVenta.valueOf(rs.getString("tipo")),
                 rs.getObject("lote_id", UUID.class),
-                rs.getInt("cantidad"))).list();
+                rs.getInt("cantidad"),
+                rs.getObject("nota_id", UUID.class),
+                rs.getObject("nota_numero") == null ? null
+                        : NotaEntregaService.numeroLegible(rs.getInt("nota_numero")))).list();
     }
 
     private List<FilaGasto> consultarGastos(UUID clienteId, UUID establecimientoId, Periodo.Rango rango) {

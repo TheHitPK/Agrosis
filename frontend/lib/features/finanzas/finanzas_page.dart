@@ -14,9 +14,10 @@ import '../lotes/lote_page.dart';
 import '../produccion/animal_page.dart';
 import 'gasto_detalle_sheet.dart';
 import 'modelos.dart';
+import 'notas_entrega.dart';
 import 'nuevo_gasto_sheet.dart';
 
-/// Finanzas internas (5a): resumen con balance, gastos y ventas.
+/// Finanzas internas (5a): resumen con balance, gastos, ventas y notas de entrega.
 /// Solo la ven ADMIN y GERENTE.
 class FinanzasPage extends StatefulWidget {
   const FinanzasPage({super.key, required this.sesion});
@@ -66,7 +67,7 @@ class _FinanzasPageState extends State<FinanzasPage> {
     final t = Theme.of(context).textTheme;
     final esquema = Theme.of(context).colorScheme;
     return DefaultTabController(
-      length: 3,
+      length: 4,
       child: Scaffold(
         floatingActionButton: FloatingActionButton.extended(
           onPressed: _nuevoGasto,
@@ -114,7 +115,7 @@ class _FinanzasPageState extends State<FinanzasPage> {
                 const TabBar(
                   tabAlignment: TabAlignment.start,
                   isScrollable: true,
-                  tabs: [Tab(text: 'Resumen'), Tab(text: 'Gastos'), Tab(text: 'Ventas')],
+                  tabs: [Tab(text: 'Resumen'), Tab(text: 'Gastos'), Tab(text: 'Ventas'), Tab(text: 'Notas')],
                 ),
                 Expanded(
                   child: TabBarView(
@@ -127,6 +128,13 @@ class _FinanzasPageState extends State<FinanzasPage> {
                         alCambiar: () => setState(() => _version++),
                       ),
                       _VentasTab(sesion: widget.sesion, fincas: _fincas, fincaId: _fincaId, version: _version),
+                      _NotasTab(
+                        api: _api,
+                        fincas: _fincas,
+                        fincaId: _fincaId,
+                        version: _version,
+                        alCambiar: () => setState(() => _version++),
+                      ),
                     ],
                   ),
                 ),
@@ -663,12 +671,6 @@ class _VentasTabState extends State<_VentasTab> with _Recargable<_VentasTab, Lis
     ));
   }
 
-  static String _titulo(Venta v) => switch (v.tipo) {
-        TipoVenta.animal => v.nombreAnimal == null ? v.identificacion : '${v.identificacion} · ${v.nombreAnimal}',
-        TipoVenta.lote => 'Lote ${v.identificacion} · ${formatearNumero(v.cantidad, decimales: 0)} cabezas',
-        TipoVenta.huevos => 'Lote ${v.identificacion} · ${formatearNumero(v.cantidad, decimales: 0)} huevos',
-      };
-
   @override
   Widget build(BuildContext context) => envolver((lista) {
         final t = Theme.of(context).textTheme;
@@ -717,13 +719,14 @@ class _VentasTabState extends State<_VentasTab> with _Recargable<_VentasTab, Lis
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(_titulo(v),
+                              Text(tituloVenta(v),
                                   style: t.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
                               Text(
                                 [
                                   formatearFecha(v.fecha),
                                   v.comprador ?? 'Comprador sin registrar',
                                   if (v.guiaMovilizacion != null) 'Guía ${v.guiaMovilizacion}',
+                                  if (v.notaNumero != null) 'Nota ${v.notaNumero}',
                                 ].join(' · '),
                                 style: t.bodySmall?.copyWith(color: esquema.onSurfaceVariant),
                                 overflow: TextOverflow.ellipsis,
@@ -747,6 +750,149 @@ class _VentasTabState extends State<_VentasTab> with _Recargable<_VentasTab, Lis
                         ),
                       ],
                     ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      });
+}
+
+// =============================================================================
+// Notas de entrega
+// =============================================================================
+
+class _NotasTab extends StatefulWidget {
+  const _NotasTab({
+    required this.api,
+    required this.fincas,
+    required this.fincaId,
+    required this.version,
+    required this.alCambiar,
+  });
+
+  final ApiClient api;
+  final List<Establecimiento> fincas;
+  final String? fincaId;
+  final int version;
+  final VoidCallback alCambiar;
+
+  @override
+  State<_NotasTab> createState() => _NotasTabState();
+}
+
+class _NotasTabState extends State<_NotasTab> with _Recargable<_NotasTab, List<NotaResumen>> {
+  bool _anuladas = false;
+
+  @override
+  void initState() {
+    super.initState();
+    recargar();
+  }
+
+  @override
+  void didUpdateWidget(_NotasTab old) {
+    super.didUpdateWidget(old);
+    if (old.fincaId != widget.fincaId || old.version != widget.version) recargar();
+  }
+
+  @override
+  Future<List<NotaResumen>> consultar() async {
+    final q = [
+      if (widget.fincaId != null) 'establecimientoId=${widget.fincaId}',
+      if (_anuladas) 'incluirAnuladas=true',
+    ];
+    final r = await widget.api.get('/api/finanzas/notas${q.isEmpty ? '' : '?${q.join('&')}'}') as List<dynamic>;
+    return [for (final n in r) NotaResumen.desdeJson(n as Map<String, dynamic>)];
+  }
+
+  Future<void> _ver(NotaEntrega nota) async {
+    final anulada = await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => NotaEntregaPage(api: widget.api, nota: nota),
+    ));
+    if (anulada == true) widget.alCambiar();
+  }
+
+  Future<void> _nueva() async {
+    final nota = await Navigator.of(context).push<NotaEntrega>(MaterialPageRoute(
+      builder: (_) => NuevaNotaPage(api: widget.api, fincas: widget.fincas, fincaId: widget.fincaId),
+    ));
+    if (nota == null || !mounted) return;
+    widget.alCambiar();
+    await _ver(nota);
+  }
+
+  Future<void> _abrir(NotaResumen n) async {
+    try {
+      final r = await widget.api.get('/api/finanzas/notas/${n.id}');
+      if (mounted) await _ver(NotaEntrega.desdeJson(r as Map<String, dynamic>));
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.mensaje)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => envolver((lista) {
+        final t = Theme.of(context).textTheme;
+        final esquema = Theme.of(context).colorScheme;
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(AgroEspacio.l, AgroEspacio.m, AgroEspacio.l, 112),
+          children: [
+            Text('Respaldo de las ventas mientras no haya máquina fiscal. $leyendaNoFiscal',
+                style: t.bodyMedium?.copyWith(color: esquema.onSurfaceVariant)),
+            const SizedBox(height: AgroEspacio.s),
+            Row(children: [
+              OutlinedButton.icon(
+                onPressed: _nueva,
+                icon: const Icon(Icons.receipt_long_outlined),
+                label: const Text('Nueva nota de entrega'),
+              ),
+              const Spacer(),
+              Text('Anuladas', style: t.bodyMedium),
+              Switch(
+                value: _anuladas,
+                onChanged: (v) {
+                  setState(() => _anuladas = v);
+                  recargar();
+                },
+              ),
+            ]),
+            const SizedBox(height: AgroEspacio.s),
+            if (lista.isEmpty)
+              const PanelEstado(
+                icono: Icons.receipt_long_outlined,
+                titulo: 'Sin notas de entrega',
+                texto: 'Haz una nota con las ventas ya registradas para entregarla impresa o en PDF al comprador.',
+              ),
+            for (final n in lista)
+              Padding(
+                padding: const EdgeInsets.only(bottom: AgroEspacio.s),
+                child: FilaTranslucida(
+                  alTocar: () => _abrir(n),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: AgroEspacio.m, vertical: 12),
+                    child: Row(children: [
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('${n.numero} · ${n.receptor}',
+                              style: t.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                              overflow: TextOverflow.ellipsis),
+                          Text(
+                            [
+                              formatearFecha(n.fecha),
+                              n.finca,
+                              '${n.lineas} ${n.lineas == 1 ? 'venta' : 'ventas'}',
+                            ].join(' · '),
+                            style: t.bodySmall?.copyWith(color: esquema.onSurfaceVariant),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ]),
+                      ),
+                      if (n.anulada)
+                        Etiqueta('Anulada', color: esquema.error)
+                      else
+                        Text('USD ${formatearMonto(n.totalUsd)}', style: t.titleSmall),
+                    ]),
                   ),
                 ),
               ),

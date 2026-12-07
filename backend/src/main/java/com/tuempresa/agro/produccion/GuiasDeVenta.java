@@ -152,6 +152,24 @@ public class GuiasDeVenta {
         return g.numero();
     }
 
+    /**
+     * Una venta respaldada por una nota de entrega vigente no se anula: primero
+     * se anula la nota (si no, el papel entregado diría algo que ya no existe).
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void verificarSinNotaDeEntrega(UUID clienteId, UUID eventoId) {
+        jdbc.sql("""
+                SELECT n.numero FROM nota_entrega_item i
+                JOIN nota_entrega n ON n.id = i.nota_id AND n.cliente_id = i.cliente_id
+                WHERE i.cliente_id = :cliente AND i.evento_id = :evento AND NOT i.anulada
+                """)
+                .param("cliente", clienteId).param("evento", eventoId)
+                .query(Integer.class).optional()
+                .ifPresent(n -> {
+                    throw conflicto("La venta está en la nota de entrega NE-%06d: anula la nota primero".formatted(n));
+                });
+    }
+
     private static ResponseStatusException invalido(String mensaje) {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, mensaje);
     }

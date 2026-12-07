@@ -449,6 +449,9 @@ public class LoteService {
                 if (original.getTipo() == Tipo.DIVISION) {
                     loteNuevoDeDivision(l, original);
                 }
+                if (original.getTipo() == Tipo.VENTA || original.getTipo() == Tipo.VENTA_HUEVOS) {
+                    guias.verificarSinNotaDeEntrega(l.getClienteId(), original.getId());
+                }
             }
             default -> {
                 // MORTALIDAD, DESCARTE, ALIMENTO: sin más reglas.
