@@ -4,6 +4,7 @@ library;
 import 'package:flutter/material.dart';
 
 import '../../ui/componentes.dart';
+import '../economia/modelos.dart' show EconomiaLote;
 import '../finanzas/modelos.dart' show GastosImputados;
 import '../produccion/modelos.dart';
 
@@ -191,7 +192,8 @@ class LoteDetalle {
       : lote = Lote.desdeJson(j['lote'] as Map<String, dynamic>),
         indicadores = IndicadoresLote.desdeJson(j['indicadores'] as Map<String, dynamic>),
         eventos = [for (final e in j['eventos'] as List<dynamic>) EventoLote.desdeJson(e as Map<String, dynamic>)],
-        gastos = GastosImputados.desdeJsonONull(j['gastos']);
+        gastos = GastosImputados.desdeJsonONull(j['gastos']),
+        economia = EconomiaLote.desdeJsonONull(j['economia']);
 
   final Lote lote;
   final IndicadoresLote indicadores;
@@ -199,6 +201,9 @@ class LoteDetalle {
 
   /// Lo imputado en finanzas; null si el usuario no gestiona.
   final GastosImputados? gastos;
+
+  /// Costo y resultado; null si el usuario no gestiona.
+  final EconomiaLote? economia;
 }
 
 String formatearEntero(int n) => formatearNumero(n, decimales: 0);

@@ -21,6 +21,43 @@ class Rubro {
   final double usd;
 }
 
+/// Costo y resultado de un lote (viene dentro de la ficha del lote; solo ADMIN/GERENTE).
+class EconomiaLote {
+  EconomiaLote.desdeJson(Map<String, dynamic> j)
+      : compraUsd = _n(j['compraUsd'])!,
+        gastosUsd = _n(j['gastosUsd'])!,
+        gastosPorCategoria = [
+          for (final r in j['gastosPorCategoria'] as List<dynamic>) Rubro.desdeJson(r as Map<String, dynamic>)
+        ],
+        sanidadUsd = _n(j['sanidadUsd'])!,
+        costoTotalUsd = _n(j['costoTotalUsd'])!,
+        costoPorAnimalUsd = _n(j['costoPorAnimalUsd']),
+        costoKgUsd = _n(j['costoKgUsd']),
+        ventasUsd = _n(j['ventasUsd'])!,
+        precioKgUsd = _n(j['precioKgUsd']),
+        valorEnPieUsd = _n(j['valorEnPieUsd']),
+        resultadoUsd = _n(j['resultadoUsd']),
+        avisos = [for (final a in j['avisos'] as List<dynamic>) a as String];
+
+  static EconomiaLote? desdeJsonONull(Object? j) =>
+      j == null ? null : EconomiaLote.desdeJson(j as Map<String, dynamic>);
+
+  final double compraUsd;
+  final double gastosUsd;
+  final List<Rubro> gastosPorCategoria;
+  final double sanidadUsd;
+  final double costoTotalUsd;
+  final double? costoPorAnimalUsd;
+  final double? costoKgUsd;
+  final double ventasUsd;
+  final double? precioKgUsd;
+
+  /// 0 si el lote cerró; null si falta la pesada o el precio del kilo.
+  final double? valorEnPieUsd;
+  final double? resultadoUsd;
+  final List<String> avisos;
+}
+
 class EconomiaAnimal {
   const EconomiaAnimal({
     required this.animal,

@@ -141,6 +141,77 @@ class _PanelEconomiaState extends State<PanelEconomia> {
   }
 }
 
+/// Costo y resultado del lote (solo ADMIN/GERENTE). Viene dentro de la ficha del lote,
+/// así que se actualiza con cada registro.
+class PanelEconomiaLote extends StatelessWidget {
+  const PanelEconomiaLote({super.key, required this.e, required this.cerrado});
+
+  final EconomiaLote e;
+  final bool cerrado;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final esquema = Theme.of(context).colorScheme;
+    final r = e.resultadoUsd;
+    final etiquetaResultado = switch ((cerrado, (r ?? 0) >= 0)) {
+      (true, true) => 'Ganancia',
+      (true, false) => 'Pérdida',
+      (false, true) => 'Ganancia posible',
+      (false, false) => 'Pérdida posible',
+    };
+    return PanelVidrio(
+      padding: const EdgeInsets.all(AgroEspacio.m),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Costo y resultado', style: t.titleMedium),
+          const SizedBox(height: AgroEspacio.s),
+          Wrap(
+            spacing: AgroEspacio.xl,
+            runSpacing: AgroEspacio.m,
+            children: [
+              _Cifra('Costo total', usd(e.costoTotalUsd)),
+              _Cifra('Vendido', usd(e.ventasUsd)),
+              if (!cerrado) _Cifra('Vale en pie', e.valorEnPieUsd == null ? 'Sin datos' : usd(e.valorEnPieUsd!)),
+              _Cifra(
+                etiquetaResultado,
+                r == null ? '—' : usdConSigno(r),
+                color: r == null ? null : (r >= 0 ? esquema.primary : esquema.error),
+              ),
+            ],
+          ),
+          const SizedBox(height: AgroEspacio.m),
+          const Divider(height: 1),
+          const SizedBox(height: AgroEspacio.s),
+          _Linea('Compra del lote', usd(e.compraUsd)),
+          _Linea('Gastos imputados', usd(e.gastosUsd)),
+          for (final g in e.gastosPorCategoria) _Linea(g.etiqueta, usd(g.usd), sangria: true),
+          _Linea('Sanidad aplicada', usd(e.sanidadUsd)),
+          if (e.costoPorAnimalUsd != null) _Linea('Costo por animal que entró', usd(e.costoPorAnimalUsd!)),
+          if (e.costoKgUsd != null) _Linea('Costo por kg producido', '${formatearMonto(e.costoKgUsd!)} USD/kg'),
+          if (e.precioKgUsd != null) _Linea('Precio del kilo vendido', '${formatearMonto(e.precioKgUsd!)} USD/kg'),
+          for (final a in e.avisos)
+            Padding(
+              padding: const EdgeInsets.only(top: AgroEspacio.xs),
+              child: Row(children: [
+                Icon(Icons.info_outline, size: 18, color: esquema.onSurfaceVariant),
+                const SizedBox(width: AgroEspacio.s),
+                Expanded(child: Text(a, style: t.bodySmall?.copyWith(color: esquema.onSurfaceVariant))),
+              ]),
+            ),
+          const SizedBox(height: AgroEspacio.s),
+          Text(
+            'Cuenta lo imputado al lote en finanzas y lo aplicado del botiquín. Lo que queda en pie se valora '
+            'al precio del kilo de las ventas del propio lote.',
+            style: t.bodySmall?.copyWith(color: esquema.onSurfaceVariant),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _Resumen extends StatelessWidget {
   const _Resumen({required this.e});
 

@@ -88,4 +88,44 @@ void main() {
     expect(find.text('980'), findsOneWidget);
     expect(find.textContaining('20 aves · Calor'), findsOneWidget);
   });
+
+  testWidgets('la ficha del lote muestra el costo y el resultado', (tester) async {
+    final api = ApiClient(
+      baseUrl: 'http://api',
+      cliente: MockClient((r) async {
+        if (r.url.path == '/api/lotes/l1') {
+          return _json({
+            ..._detalle(actual: 300, muertes: 0),
+            'economia': {
+              'compraUsd': 400, 'gastosUsd': 600,
+              'gastosPorCategoria': [
+                {'categoria': 'ALIMENTO', 'etiqueta': 'Alimento y suplementos', 'usd': 600},
+              ],
+              'sanidadUsd': 0, 'costoTotalUsd': 1000, 'costoPorAnimalUsd': 2, 'costoKgUsd': 0.98,
+              'ventasUsd': 840, 'precioKgUsd': 2, 'valorEnPieUsd': 1200, 'resultadoUsd': 1040,
+              'avisos': ['Una venta no tiene precio'],
+            },
+          });
+        }
+        return http.Response('no', 404);
+      }),
+    );
+    final sesion = Sesion(api, local: AlmacenMemoria())
+      ..perfil = const Perfil(
+        usuarioId: 'u1', nombre: 'Titular', email: 'yo@x.ve', rol: Rol.admin, clienteId: 'c1', clienteNombre: 'Hato',
+      );
+
+    await tester.binding.setSurfaceSize(const Size(500, 3000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: LotePage(sesion: sesion, loteId: 'l1')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Costo y resultado'), findsOneWidget);
+    expect(find.text('Ganancia posible'), findsOneWidget);
+    expect(find.text('+1.040,00 USD'), findsOneWidget);
+    expect(find.text('1.200,00 USD'), findsOneWidget); // vale en pie
+    expect(find.text('Alimento y suplementos'), findsOneWidget);
+    expect(find.text('0,98 USD/kg'), findsOneWidget);
+    expect(find.text('Una venta no tiene precio'), findsOneWidget);
+  });
 }
