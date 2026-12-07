@@ -47,6 +47,33 @@ class ProduccionIntegracionTest extends IntegracionBase {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void elHatoSeListaPorPaginasConBusquedaYCategoria() {
+        for (int i = 1; i <= 5; i++) {
+            crearVaca("N-" + i, null); // novillas (3 años sin partos)
+        }
+        post(token, rutaFinca("/animales"), Map.of("identificacion", "V-1", "nombre", "Lucera", "sexo", "H",
+                "origen", "INVENTARIO_INICIAL", "partosPrevios", 2));
+
+        Map<String, Object> p = get(token, rutaFinca("/animales/pagina?desde=0&tamano=4"));
+        assertThat((List<Map<String, Object>>) p.get("animales")).extracting(a -> a.get("identificacion"))
+                .containsExactly("N-1", "N-2", "N-3", "N-4");
+        assertThat(p).containsEntry("total", 6).containsEntry("activos", 6).containsEntry("desde", 0);
+        assertThat((Map<String, Object>) p.get("porCategoria")).containsEntry("Novilla", 5).containsEntry("Vaca", 1);
+
+        p = get(token, rutaFinca("/animales/pagina?desde=4&tamano=4"));
+        assertThat((List<?>) p.get("animales")).hasSize(2);
+
+        // La categoría y la búsqueda filtran en el servidor; los totales siguen siendo de la finca.
+        p = get(token, rutaFinca("/animales/pagina?categoria=Vaca"));
+        assertThat(p).containsEntry("total", 1).containsEntry("activos", 6);
+        p = get(token, rutaFinca("/animales/pagina?q=lucer"));
+        assertThat((List<Map<String, Object>>) p.get("animales")).singleElement()
+                .satisfies(a -> assertThat(a).containsEntry("identificacion", "V-1"));
+        assertThat(get(token, rutaFinca("/animales/pagina?q=n-&categoria=VACA"))).containsEntry("total", 0);
+    }
+
+    @Test
     void cicloReproductivoCompletoConPartoYCria() {
         String id = idAnimal(crearVaca("V-200", null));
 

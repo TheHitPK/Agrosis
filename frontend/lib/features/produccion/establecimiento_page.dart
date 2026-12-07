@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/api.dart';
@@ -32,15 +34,44 @@ class EstablecimientoPage extends StatefulWidget {
   State<EstablecimientoPage> createState() => _EstablecimientoPageState();
 }
 
+/// Una página del hato con los totales de la finca entera (para el resumen).
+class _Hato {
+  _Hato.desdeJson(Map<String, dynamic> j)
+      : animales = [for (final a in j['animales'] as List<dynamic>) Animal.desdeJson(a as Map<String, dynamic>)],
+        total = (j['total'] as num).toInt(),
+        activos = (j['activos'] as num).toInt(),
+        prenadas = (j['prenadas'] as num? ?? 0).toInt(),
+        porCategoria = {
+          for (final e in (j['porCategoria'] as Map<String, dynamic>? ?? const {}).entries) e.key: (e.value as num).toInt(),
+        };
+
+  final List<Animal> animales;
+
+  /// Los que cumplen la búsqueda y la categoría.
+  final int total;
+  final int activos;
+  final int prenadas;
+  final Map<String, int> porCategoria;
+}
+
 class _EstablecimientoPageState extends State<EstablecimientoPage> {
-  late Future<List<Animal>> _carga = _cargar();
+  /// Animales por página: las fincas grandes no bajan miles de fichas de una vez.
+  static const _tamano = 100;
+
+  late Future<_Hato> _carga = _cargar();
   final _busqueda = TextEditingController();
   String _texto = '';
   String? _categoria;
   bool _incluirBajas = false;
+  Timer? _espera;
+  int _pedido = 0;
+  bool _cargandoMas = false;
 
   /// Animales elegidos para vender o trasladar juntos; null = no se está eligiendo.
-  Set<String>? _seleccion;
+  /// Se guardan con su referencia: siguen elegidos aunque la búsqueda los oculte.
+  Map<String, AnimalRef>? _seleccion;
+
+  /// Los animales cargados hasta ahora (las páginas que se fueron mostrando).
   List<Animal> _ultimos = const [];
 
   String get _ruta => '/api/establecimientos/${widget.establecimiento.id}';
@@ -66,22 +97,52 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
     if (seEnvio) _recargar();
   }
 
-  Future<List<Animal>> _cargar() async {
-    final datos = await widget.sesion.api.leer('$_ruta/animales?incluirBajas=$_incluirBajas') as List<dynamic>;
-    final lista = datos.map((a) => Animal.desdeJson(a as Map<String, dynamic>)).toList();
-    _ultimos = lista;
-    return lista;
+  String _url(int desde) {
+    final q = _texto.trim();
+    return Uri(path: '$_ruta/animales/pagina', queryParameters: {
+      'incluirBajas': '$_incluirBajas',
+      'desde': '$desde',
+      'tamano': '$_tamano',
+      if (q.isNotEmpty) 'q': q,
+      'categoria': ?_categoria,
+    }).toString();
+  }
+
+  Future<_Hato> _cargar() async {
+    final pedido = ++_pedido;
+    final h = _Hato.desdeJson(await widget.sesion.api.leer(_url(0)) as Map<String, dynamic>);
+    if (pedido == _pedido) _ultimos = h.animales; // una respuesta vieja no pisa a la nueva
+    return h;
+  }
+
+  Future<void> _cargarMas() async {
+    final pedido = _pedido;
+    setState(() => _cargandoMas = true);
+    try {
+      final mas = _Hato.desdeJson(await widget.sesion.api.leer(_url(_ultimos.length)) as Map<String, dynamic>);
+      if (mounted && pedido == _pedido) setState(() => _ultimos = [..._ultimos, ...mas.animales]);
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.mensaje)));
+    } finally {
+      if (mounted) setState(() => _cargandoMas = false);
+    }
+  }
+
+  /// La búsqueda va al servidor: espera a que se deje de escribir.
+  void _buscar(String v) {
+    setState(() => _texto = v);
+    _espera?.cancel();
+    _espera = Timer(const Duration(milliseconds: 350), _recargar);
   }
 
   void _alternar(Animal a) {
     if (a.estado != EstadoAnimal.activo) return;
-    setState(() => _seleccion!.contains(a.id) ? _seleccion!.remove(a.id) : _seleccion!.add(a.id));
+    setState(() => _seleccion!.containsKey(a.id)
+        ? _seleccion!.remove(a.id)
+        : _seleccion![a.id] = AnimalRef(a.id, a.identificacion, a.nombre));
   }
 
-  List<AnimalRef> get _elegidos => [
-        for (final a in _ultimos)
-          if (_seleccion?.contains(a.id) ?? false) AnimalRef(a.id, a.identificacion, a.nombre),
-      ];
+  List<AnimalRef> get _elegidos => [...?_seleccion?.values];
 
   Future<void> _accionVarios(Widget Function(List<AnimalRef>) pantalla, String hecho) async {
     final elegidos = _elegidos;
@@ -124,11 +185,16 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
     setState(() {
       _carga = f;
     });
-    await f.catchError((_) => <Animal>[]);
+    try {
+      await f;
+    } on ApiException {
+      // El error lo muestra la lista.
+    }
   }
 
   @override
   void dispose() {
+    _espera?.cancel();
     _offline.removeListener(_alCambiarCola);
     _busqueda.dispose();
     super.dispose();
@@ -166,15 +232,6 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
     ));
   }
 
-  List<Animal> _filtrar(List<Animal> todos) {
-    final q = _texto.trim().toLowerCase();
-    return todos.where((a) {
-      if (_categoria != null && a.categoria != _categoria) return false;
-      if (q.isEmpty) return true;
-      return a.identificacion.toLowerCase().contains(q) || (a.nombre?.toLowerCase().contains(q) ?? false);
-    }).toList();
-  }
-
   @override
   Widget build(BuildContext context) {
     final puedeEscribir = widget.sesion.perfil!.rol.puedeEscribir;
@@ -191,7 +248,7 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
             isSelected: eligiendo,
             icon: const Icon(Icons.checklist_rounded),
             selectedIcon: const Icon(Icons.close_rounded),
-            onPressed: () => setState(() => _seleccion = eligiendo ? null : <String>{}),
+            onPressed: () => setState(() => _seleccion = eligiendo ? null : <String, AnimalRef>{}),
           ),
         IconButton(
           tooltip: 'Escanear arete (QR)',
@@ -266,13 +323,11 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
           : null,
       cuerpo: RefreshIndicator(
         onRefresh: _recargar,
-        child: FutureBuilder<List<Animal>>(
+        child: FutureBuilder<_Hato>(
           future: _carga,
           builder: (context, snap) {
-            if (snap.connectionState != ConnectionState.done) {
-              return const Center(child: CircularProgressIndicator());
-            }
-            if (snap.hasError) {
+            final cargando = snap.connectionState != ConnectionState.done;
+            if (!cargando && snap.hasError) {
               return ListView(padding: const EdgeInsets.all(AgroEspacio.l), children: [
                 PanelEstado(
                   icono: Icons.cloud_off_outlined,
@@ -282,9 +337,12 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
                 ),
               ]);
             }
-            final todos = snap.data!;
+            // Al buscar se sigue mostrando la página anterior (no se pierde el foco del buscador).
+            final h = snap.data;
+            if (h == null) return const Center(child: CircularProgressIndicator());
+            final filtrando = _texto.trim().isNotEmpty || _categoria != null;
             final pendientes = _altasPendientes;
-            if (todos.isEmpty && pendientes.isEmpty) {
+            if (h.total == 0 && !filtrando && pendientes.isEmpty) {
               return ListView(padding: const EdgeInsets.all(AgroEspacio.l), children: [
                 PanelEstado(
                   icono: Icons.pets_outlined,
@@ -298,7 +356,8 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
                 ),
               ]);
             }
-            final visibles = _filtrar(todos);
+            final visibles = _ultimos;
+            final faltan = h.total - visibles.length;
             return CustomScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
@@ -306,9 +365,12 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
                   padding: const EdgeInsets.fromLTRB(AgroEspacio.l, AgroEspacio.s, AgroEspacio.l, 0),
                   sliver: SliverToBoxAdapter(
                     child: _Resumen(
-                      animales: todos,
+                      hato: h,
                       categoria: _categoria,
-                      alElegirCategoria: (c) => setState(() => _categoria = c),
+                      alElegirCategoria: (c) {
+                        setState(() => _categoria = c);
+                        _recargar();
+                      },
                       alVerIndices: _abrirIndices,
                     ),
                   ),
@@ -318,7 +380,7 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
                   sliver: SliverToBoxAdapter(
                     child: TextField(
                       controller: _busqueda,
-                      onChanged: (v) => setState(() => _texto = v),
+                      onChanged: _buscar,
                       decoration: InputDecoration(
                         hintText: 'Buscar por identificación o nombre',
                         prefixIcon: const Icon(Icons.search_rounded),
@@ -327,10 +389,10 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
                             : IconButton(
                                 tooltip: 'Limpiar búsqueda',
                                 icon: const Icon(Icons.close_rounded),
-                                onPressed: () => setState(() {
+                                onPressed: () {
                                   _busqueda.clear();
-                                  _texto = '';
-                                }),
+                                  _buscar('');
+                                },
                               ),
                       ),
                     ),
@@ -349,14 +411,21 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
                       ),
                     ),
                   ),
-                if (visibles.isEmpty && todos.isNotEmpty)
+                if (cargando)
+                  const SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: AgroEspacio.l),
+                      child: LinearProgressIndicator(),
+                    ),
+                  ),
+                if (visibles.isEmpty && filtrando)
                   const SliverPadding(
                     padding: EdgeInsets.all(AgroEspacio.xl),
                     sliver: SliverToBoxAdapter(child: Center(child: Text('Ningún animal coincide con el filtro.'))),
                   )
                 else
                   SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(AgroEspacio.l, AgroEspacio.xs, AgroEspacio.l, 112),
+                    padding: const EdgeInsets.fromLTRB(AgroEspacio.l, AgroEspacio.xs, AgroEspacio.l, AgroEspacio.s),
                     sliver: SliverList.separated(
                       itemCount: visibles.length,
                       separatorBuilder: (_, _) => const SizedBox(height: AgroEspacio.s),
@@ -364,12 +433,28 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
                         visibles[i],
                         api: widget.sesion.api,
                         elegido: eligiendo && visibles[i].estado == EstadoAnimal.activo
-                            ? _seleccion!.contains(visibles[i].id)
+                            ? _seleccion!.containsKey(visibles[i].id)
                             : null,
                         alTocar: eligiendo ? () => _alternar(visibles[i]) : () => _abrir(visibles[i].id),
                       ),
                     ),
                   ),
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(AgroEspacio.l, 0, AgroEspacio.l, 112),
+                  sliver: SliverToBoxAdapter(
+                    child: faltan > 0
+                        ? Center(
+                            child: OutlinedButton.icon(
+                              onPressed: _cargandoMas ? null : _cargarMas,
+                              icon: _cargandoMas
+                                  ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                                  : const Icon(Icons.expand_more_rounded),
+                              label: Text('Mostrar más (${formatearNumero(faltan, decimales: 0)} restantes)'),
+                            ),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                ),
               ],
             );
           },
@@ -382,13 +467,13 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
 /// Totales del hato. Las categorías funcionan como filtro.
 class _Resumen extends StatelessWidget {
   const _Resumen({
-    required this.animales,
+    required this.hato,
     required this.categoria,
     required this.alElegirCategoria,
     required this.alVerIndices,
   });
 
-  final List<Animal> animales;
+  final _Hato hato;
   final String? categoria;
   final ValueChanged<String?> alElegirCategoria;
   final VoidCallback alVerIndices;
@@ -399,14 +484,11 @@ class _Resumen extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final esquema = Theme.of(context).colorScheme;
-    final activos = animales.where((a) => a.estado == EstadoAnimal.activo).toList();
-    final porCategoria = <String, int>{};
-    for (final a in activos) {
-      if (a.categoria != null) porCategoria.update(a.categoria!, (n) => n + 1, ifAbsent: () => 1);
-    }
+    final activos = hato.activos;
+    final porCategoria = hato.porCategoria;
     final categorias = porCategoria.keys.toList()
       ..sort((a, b) => _orden.indexOf(a).compareTo(_orden.indexOf(b)));
-    final prenadas = activos.where((a) => a.estadoReproductivo == EstadoReproductivo.prenada).length;
+    final prenadas = hato.prenadas;
 
     return PanelVidrio(
       padding: const EdgeInsets.all(AgroEspacio.l - 4),
@@ -416,11 +498,11 @@ class _Resumen extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Text('${activos.length}', style: t.displaySmall?.copyWith(fontWeight: FontWeight.w600, height: 1)),
+              Text(formatearNumero(activos, decimales: 0),style: t.displaySmall?.copyWith(fontWeight: FontWeight.w600, height: 1)),
               const SizedBox(width: AgroEspacio.s),
               Padding(
                 padding: const EdgeInsets.only(bottom: 4),
-                child: Text(activos.length == 1 ? 'animal activo' : 'animales activos',
+                child: Text(activos == 1 ? 'animal activo' : 'animales activos',
                     style: t.bodyMedium?.copyWith(color: esquema.onSurfaceVariant)),
               ),
               const Spacer(),

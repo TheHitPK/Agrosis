@@ -270,6 +270,7 @@ Tokens y tema: `frontend/lib/ui/tema.dart`. Antes de crear un color o un radio n
 | GET | `/api/especies` · `/api/razas?especieId=1` | autenticado |
 | GET/POST | `/api/establecimientos/{id}/rodeos` | lectura según acceso; crear: ADMIN, GERENTE |
 | GET | `/api/establecimientos/{id}/animales[?incluirBajas=true]` | acceso al establecimiento |
+| GET | `/api/establecimientos/{id}/animales/pagina?desde=&tamano=&q=&categoria=` | acceso; página del hato con totales de la finca |
 | POST | `/api/establecimientos/{id}/animales` | acceso + escritura (no CONSULTA) |
 | GET | `/api/animales/{id}` | ficha completa + historial |
 | POST | `/api/animales/{id}/eventos` | acceso + escritura; devuelve la ficha recalculada |
@@ -325,8 +326,9 @@ Tokens y tema: `frontend/lib/ui/tema.dart`. Antes de crear un color o un radio n
 - **Autorización por establecimiento**: `establecimiento.AccesoEstablecimiento` (`verificarLectura` / `verificarEscritura`). Todo módulo de campo nuevo debe pasar por ahí; responde 404 si el establecimiento es ajeno o no está asignado.
 - **Flutter**: detalle del establecimiento (resumen del hato con filtros por categoría, búsqueda), ficha del animal (indicadores: peso, GDP, reproducción; historial con anulación), alta de animal (con creación de rodeo) y registro de eventos por tipo. Las listas largas usan `FilaTranslucida` (sin blur) en vez de `PanelVidrio`.
 
-### Pendiente / siguiente
-- Paginación del listado de animales cuando un establecimiento supere unos miles de cabezas.
+### Hato por páginas — hecho
+- `GET /api/establecimientos/{id}/animales/pagina?desde=&tamano=&q=&categoria=&incluirBajas=` (`AnimalService.pagina`): búsqueda (identificación o nombre) y categoría (etiqueta o código) en el servidor; `total` = los que cumplen el filtro; `activos`, `prenadas` y `porCategoria` son de la finca entera (el panel de resumen). La categoría se sigue calculando en Java (depende de la edad), así que se leen todas las filas y se pagina en memoria: lo caro era el JSON y dibujar miles de filas en el teléfono.
+- App: la lista del hato pide de a 100 con "Mostrar más (N restantes)"; la búsqueda espera 350 ms y va al servidor (mientras carga se sigue viendo la página anterior). La selección de "elegir varios" guarda las referencias, así que sobrevive a la búsqueda. El listado completo (`/animales`) se mantiene para los selectores (guías, imputación, toro del servicio).
 
 ## Cómo correr
 

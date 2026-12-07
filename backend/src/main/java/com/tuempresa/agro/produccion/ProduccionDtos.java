@@ -104,6 +104,20 @@ public final class ProduccionDtos {
             UUID fotoId) {
     }
 
+    /**
+     * Una página del hato, con los totales de la finca entera (no de la página):
+     * {@code total} = los que cumplen el filtro; {@code activos}, {@code prenadas}
+     * y {@code porCategoria} = los activos, sin filtrar por categoría ni texto.
+     */
+    public record PaginaAnimales(
+            List<AnimalResumen> animales,
+            int desde,
+            int total,
+            int activos,
+            int prenadas,
+            Map<String, Integer> porCategoria) {
+    }
+
     /** Próxima dosis pendiente de un producto (la última aplicación manda). */
     public record ProximaDosis(String producto, EventoAnimal.Tipo tipo, LocalDate fecha, boolean vencida) {
     }

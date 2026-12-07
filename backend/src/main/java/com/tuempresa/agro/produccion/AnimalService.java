@@ -126,6 +126,37 @@ public class AnimalService {
         return lista.stream().map(a -> resumen(a, rodeosPorId.get(a.getRodeoId()), hoy)).toList();
     }
 
+    /**
+     * Página del hato con búsqueda y categoría resueltas en el servidor (la
+     * categoría se calcula en Java con la edad, como en el listado completo).
+     * Los totales son de la finca entera para el panel de resumen.
+     */
+    @Transactional(readOnly = true)
+    public ProduccionDtos.PaginaAnimales pagina(UUID establecimientoId, boolean incluirBajas, String q,
+                                                String categoria, int desde, int tamano) {
+        List<AnimalResumen> todos = listar(establecimientoId, incluirBajas);
+        List<AnimalResumen> activos = todos.stream().filter(a -> a.estado() == Animal.Estado.ACTIVO).toList();
+        Map<String, Integer> porCategoria = new java.util.LinkedHashMap<>();
+        for (AnimalResumen a : activos) {
+            if (a.categoriaEtiqueta() != null) {
+                porCategoria.merge(a.categoriaEtiqueta(), 1, Integer::sum);
+            }
+        }
+        int prenadas = (int) activos.stream()
+                .filter(a -> a.estadoReproductivo() == Animal.EstadoReproductivo.PRENADA).count();
+        String texto = q == null ? "" : q.trim().toLowerCase(java.util.Locale.ROOT);
+        List<AnimalResumen> filtrados = todos.stream()
+                .filter(a -> categoria == null || categoria.isBlank() || categoria.equalsIgnoreCase(a.categoriaEtiqueta())
+                        || (a.categoria() != null && categoria.equalsIgnoreCase(a.categoria().name())))
+                .filter(a -> texto.isEmpty() || a.identificacion().toLowerCase(java.util.Locale.ROOT).contains(texto)
+                        || (a.nombre() != null && a.nombre().toLowerCase(java.util.Locale.ROOT).contains(texto)))
+                .toList();
+        int inicio = Math.min(Math.max(desde, 0), filtrados.size());
+        int fin = Math.min(inicio + Math.clamp(tamano, 1, 500), filtrados.size());
+        return new ProduccionDtos.PaginaAnimales(filtrados.subList(inicio, fin), inicio, filtrados.size(),
+                activos.size(), prenadas, porCategoria);
+    }
+
     @Transactional(readOnly = true)
     public AnimalDetalle detalle(UUID animalId) {
         Animal a = buscar(animalId);

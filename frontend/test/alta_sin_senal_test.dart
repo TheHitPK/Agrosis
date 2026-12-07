@@ -29,8 +29,10 @@ void main() {
       cliente: MockClient((r) async {
         if (!conectado) throw http.ClientException('sin red');
         final ruta = r.url.path;
-        if (r.method == 'GET' && ruta == '/api/establecimientos/f1/animales') {
-          return _json([if (alta != null) _animal(alta!['id'] as String, alta!['identificacion'] as String)]);
+        if (r.method == 'GET' && ruta == '/api/establecimientos/f1/animales/pagina') {
+          final lista = [if (alta != null) _animal(alta!['id'] as String, alta!['identificacion'] as String)];
+          return _json({'animales': lista, 'desde': 0, 'total': lista.length, 'activos': lista.length,
+            'prenadas': 0, 'porCategoria': {if (lista.isNotEmpty) 'Novilla': 1}});
         }
         if (r.method == 'GET' && (ruta == '/api/razas' || ruta == '/api/establecimientos/f1/rodeos')) return _json([]);
         if (r.method == 'POST' && ruta == '/api/establecimientos/f1/animales') {

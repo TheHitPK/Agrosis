@@ -94,6 +94,17 @@ public class ProduccionController {
         return animales.listar(establecimientoId, incluirBajas);
     }
 
+    /** El hato por páginas, con búsqueda y categoría en el servidor (para fincas grandes). */
+    @GetMapping("/establecimientos/{establecimientoId}/animales/pagina")
+    public ProduccionDtos.PaginaAnimales paginaAnimales(@PathVariable UUID establecimientoId,
+                                                        @RequestParam(defaultValue = "false") boolean incluirBajas,
+                                                        @RequestParam(required = false) String q,
+                                                        @RequestParam(required = false) String categoria,
+                                                        @RequestParam(defaultValue = "0") int desde,
+                                                        @RequestParam(defaultValue = "100") int tamano) {
+        return animales.pagina(establecimientoId, incluirBajas, q, categoria, desde, tamano);
+    }
+
     @PostMapping("/establecimientos/{establecimientoId}/animales")
     @ResponseStatus(HttpStatus.CREATED)
     public AnimalDetalle crearAnimal(@PathVariable UUID establecimientoId, @Valid @RequestBody AnimalRequest req) {
