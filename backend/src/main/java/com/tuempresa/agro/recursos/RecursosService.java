@@ -42,6 +42,7 @@ import com.tuempresa.agro.recursos.RecursosDtos.EstadoFuenteRequest;
 import com.tuempresa.agro.recursos.RecursosDtos.EstadoPotrero;
 import com.tuempresa.agro.recursos.RecursosDtos.FuenteAguaDto;
 import com.tuempresa.agro.recursos.RecursosDtos.FuenteAguaRequest;
+import com.tuempresa.agro.recursos.RecursosDtos.HistorialFuente;
 import com.tuempresa.agro.recursos.RecursosDtos.MovimientoRequest;
 import com.tuempresa.agro.recursos.RecursosDtos.Ocupante;
 import com.tuempresa.agro.recursos.RecursosDtos.PanelPastoreo;
@@ -50,6 +51,7 @@ import com.tuempresa.agro.recursos.RecursosDtos.PotreroEstado;
 import com.tuempresa.agro.recursos.RecursosDtos.PotreroRequest;
 import com.tuempresa.agro.recursos.RecursosDtos.RegistroDto;
 import com.tuempresa.agro.recursos.RecursosDtos.RodeoUbicacion;
+import com.tuempresa.agro.recursos.RecursosDtos.TramoEstadoAgua;
 import com.tuempresa.agro.tenant.UsuarioActual;
 
 /**
@@ -114,7 +116,9 @@ public class RecursosService {
                 p.getEstablecimientoId()).stream().filter(f -> potreroId.equals(f.getPotreroId()))
                 .map(RecursosService::dto).toList();
         List<RegistroPastoreo> validos = historial.stream().filter(r -> !r.isAnulado()).toList();
-        return new PotreroDetalle(estado(p, ctx, hoy), dtos, agua, promedioOcupacion(validos), promedioDescanso(validos));
+        Map<UUID, List<String>> sup = superposiciones(
+                potreros.findByClienteIdAndEstablecimientoIdOrderByNombre(u.clienteId(), p.getEstablecimientoId()));
+        return new PotreroDetalle(estado(p, ctx, hoy, sup), dtos, agua, promedioOcupacion(validos), promedioDescanso(validos));
     }
 
     // ------------------------------------------------------------------ potreros
@@ -214,8 +218,11 @@ public class RecursosService {
                     .orElseThrow(() -> invalido("El potrero no es de esta finca"));
         }
         Point punto = r.latitud() == null ? null : WGS84.createPoint(new Coordinate(r.longitud(), r.latitud()));
-        em.persist(new FuenteAgua(r.id() != null ? r.id() : UUID.randomUUID(), u.clienteId(), establecimientoId,
-                r.potreroId(), nombre, r.tipo(), punto, r.capacidadLitros(), vacioANull(r.observacion())));
+        FuenteAgua f = new FuenteAgua(r.id() != null ? r.id() : UUID.randomUUID(), u.clienteId(), establecimientoId,
+                r.potreroId(), nombre, r.tipo(), punto, r.capacidadLitros(), vacioANull(r.observacion()));
+        em.persist(f);
+        em.flush(); // la FK del historial necesita la fuente
+        registrarCambio(f, null, u.id());
         return armarPanel(u.clienteId(), establecimientoId);
     }
 
@@ -224,8 +231,66 @@ public class RecursosService {
         UsuarioActual u = UsuarioActual.requerido();
         FuenteAgua f = fuentes.findByIdAndClienteId(fuenteId, u.clienteId()).orElseThrow(() -> noEncontrado("Fuente de agua"));
         acceso.verificarEscritura(f.getEstablecimientoId());
-        f.cambiarEstado(r.estado(), vacioANull(r.observacion()));
+        Instant desde = r.fecha() != null ? r.fecha() : Instant.now();
+        if (r.estado() != f.getEstado()) {
+            if (desde.isAfter(Instant.now().plus(TOLERANCIA_FUTURO))) {
+                throw invalido("La fecha no puede ser futura");
+            }
+            if (desde.isBefore(f.getEstadoDesde())) {
+                throw conflicto("La fuente está " + f.getEstado().name().toLowerCase() + " desde el "
+                        + fecha(f.getEstadoDesde()) + ": el cambio tiene que ser posterior");
+            }
+        }
+        String nota = vacioANull(r.observacion());
+        if (f.cambiarEstado(r.estado(), desde, nota)) {
+            registrarCambio(f, nota, u.id());
+        }
         return armarPanel(u.clienteId(), f.getEstablecimientoId());
+    }
+
+    private void registrarCambio(FuenteAgua f, String observacion, UUID usuario) {
+        jdbc.sql("""
+                INSERT INTO cambio_estado_agua (cliente_id, fuente_id, estado, desde, observacion, usuario_id)
+                VALUES (:cliente, :fuente, :estado, :desde, :obs, :usuario)""")
+                .param("cliente", f.getClienteId()).param("fuente", f.getId()).param("estado", f.getEstado().name())
+                .param("desde", java.sql.Timestamp.from(f.getEstadoDesde())).param("obs", observacion)
+                .param("usuario", usuario)
+                .update();
+    }
+
+    /** Cambios de estado de una fuente y los días del último año en cada estado. */
+    @Transactional(readOnly = true)
+    public HistorialFuente historialFuente(UUID fuenteId) {
+        UsuarioActual u = UsuarioActual.requerido();
+        FuenteAgua f = fuentes.findByIdAndClienteId(fuenteId, u.clienteId()).orElseThrow(() -> noEncontrado("Fuente de agua"));
+        acceso.verificarLectura(f.getEstablecimientoId());
+        record Cambio(FuenteAgua.Estado estado, Instant desde, String observacion) {
+        }
+        List<Cambio> cambios = jdbc.sql("""
+                SELECT estado, desde, observacion FROM cambio_estado_agua
+                WHERE cliente_id = :cliente AND fuente_id = :fuente
+                ORDER BY desde, registrado_en""")
+                .param("cliente", u.clienteId()).param("fuente", fuenteId)
+                .query((rs, i) -> new Cambio(FuenteAgua.Estado.valueOf(rs.getString("estado")),
+                        rs.getTimestamp("desde").toInstant(), rs.getString("observacion")))
+                .list();
+        LocalDate hoy = LocalDate.now(ZONA);
+        LocalDate haceUnAnio = hoy.minusDays(365);
+        Map<FuenteAgua.Estado, Integer> dias = new java.util.EnumMap<>(FuenteAgua.Estado.class);
+        List<TramoEstadoAgua> tramos = new ArrayList<>();
+        for (int i = 0; i < cambios.size(); i++) {
+            Cambio c = cambios.get(i);
+            Instant hasta = i + 1 < cambios.size() ? cambios.get(i + 1).desde() : null;
+            LocalDate fin = hasta == null ? hoy : fecha(hasta);
+            tramos.add(new TramoEstadoAgua(c.estado(), c.desde(), hasta, dias(c.desde(), fin), c.observacion()));
+            LocalDate inicio = fecha(c.desde()).isBefore(haceUnAnio) ? haceUnAnio : fecha(c.desde());
+            long enElAnio = ChronoUnit.DAYS.between(inicio, fin);
+            if (enElAnio > 0) {
+                dias.merge(c.estado(), (int) enElAnio, Integer::sum);
+            }
+        }
+        java.util.Collections.reverse(tramos);
+        return new HistorialFuente(dto(f), tramos, dias);
     }
 
     // ------------------------------------------------------------------ pastoreo
@@ -337,9 +402,11 @@ public class RecursosService {
     private PanelPastoreo armarPanel(UUID cliente, UUID est) {
         Contexto ctx = contexto(cliente, est);
         LocalDate hoy = LocalDate.now(ZONA);
-        List<PotreroEstado> lista = potreros.findByClienteIdAndEstablecimientoIdOrderByNombre(cliente, est).stream()
+        List<Potrero> todos = potreros.findByClienteIdAndEstablecimientoIdOrderByNombre(cliente, est);
+        Map<UUID, List<String>> sup = superposiciones(todos);
+        List<PotreroEstado> lista = todos.stream()
                 .sorted(Comparator.comparing(Potrero::getNombre, RecursosService::compararNatural))
-                .map(p -> estado(p, ctx, hoy)).toList();
+                .map(p -> estado(p, ctx, hoy, sup)).toList();
         List<PotreroEstado> activos = lista.stream().filter(PotreroEstado::activo).toList();
 
         Map<UUID, RegistroPastoreo> dondeEsta = ctx.abiertos.stream()
@@ -379,7 +446,34 @@ public class RecursosService {
                 lista, ubicaciones, agua);
     }
 
-    private static PotreroEstado estado(Potrero p, Contexto ctx, LocalDate hoy) {
+    /**
+     * Potreros activos cuyos dibujos se pisan más del 2 % del más chico. Las
+     * cercas compartidas solo se tocan (área 0) y un error chico al marcar las
+     * esquinas no avisa. Se calcula en grados: para comparar proporciones dentro
+     * de una finca alcanza.
+     */
+    static Map<UUID, List<String>> superposiciones(List<Potrero> lista) {
+        List<Potrero> conMapa = lista.stream().filter(p -> p.isActivo() && p.getPoligono() != null)
+                .sorted(Comparator.comparing(Potrero::getNombre, RecursosService::compararNatural)).toList();
+        Map<UUID, List<String>> m = new HashMap<>();
+        for (int i = 0; i < conMapa.size(); i++) {
+            Polygon a = conMapa.get(i).getPoligono();
+            for (int j = i + 1; j < conMapa.size(); j++) {
+                Polygon b = conMapa.get(j).getPoligono();
+                if (!a.getEnvelopeInternal().intersects(b.getEnvelopeInternal())) {
+                    continue;
+                }
+                double comun = a.intersection(b).getArea();
+                if (comun > 0.02 * Math.min(a.getArea(), b.getArea())) {
+                    m.computeIfAbsent(conMapa.get(i).getId(), k -> new ArrayList<>()).add(conMapa.get(j).getNombre());
+                    m.computeIfAbsent(conMapa.get(j).getId(), k -> new ArrayList<>()).add(conMapa.get(i).getNombre());
+                }
+            }
+        }
+        return m;
+    }
+
+    private static PotreroEstado estado(Potrero p, Contexto ctx, LocalDate hoy, Map<UUID, List<String>> sup) {
         List<RegistroPastoreo> aqui = ctx.abiertos.stream().filter(r -> r.getPotreroId().equals(p.getId()))
                 .sorted(Comparator.comparing(RegistroPastoreo::getEntrada)).toList();
         List<Ocupante> ocupantes = aqui.stream().map(r -> {
@@ -428,7 +522,7 @@ public class RecursosService {
         }
         return new PotreroEstado(p.getId(), p.getNombre(), vertices, cLat, cLng, p.getSuperficieHa(), p.getPasto(),
                 p.getDescansoObjetivoDias(), p.isActivo(), p.getObservacion(), estado, diasOcupacion, diasDescanso,
-                listoEl, carga, ocupantes);
+                listoEl, carga, ocupantes, sup.getOrDefault(p.getId(), List.of()));
     }
 
     // ------------------------------------------------------------------ promedios

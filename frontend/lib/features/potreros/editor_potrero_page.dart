@@ -1,3 +1,4 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -8,6 +9,7 @@ import '../../core/uuid.dart';
 import '../../ui/componentes.dart';
 import '../../ui/tema.dart';
 import '../offline/barra_sincronizacion.dart';
+import 'importar.dart';
 import 'mapa.dart';
 import 'modelos.dart';
 import 'potreros_page.dart' show clavePastoreo;
@@ -58,6 +60,53 @@ class _EditorPotreroPageState extends State<EditorPotreroPage> {
       c.dispose();
     }
     super.dispose();
+  }
+
+  /// Trae el borde de un KML/KMZ/GeoJSON (Google Earth, QGIS, un GPS). Si el
+  /// archivo tiene varios, se elige cuál; el nombre se toma si no se escribió otro.
+  Future<void> _importar() async {
+    final PlatformFile? f;
+    try {
+      f = await FilePicker.pickFile(type: FileType.custom, allowedExtensions: ['kml', 'kmz', 'geojson', 'json']);
+    } catch (_) {
+      setState(() => _error = 'No se pudo abrir el archivo');
+      return;
+    }
+    if (f == null || !mounted) return;
+    final List<PoligonoImportado> leidos;
+    try {
+      leidos = leerPoligonos(f.name, await f.readAsBytes());
+    } on FormatException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+      return;
+    }
+    if (!mounted) return;
+    final elegido = leidos.length == 1
+        ? leidos.single
+        : await showDialog<PoligonoImportado>(
+            context: context,
+            builder: (ctx) => SimpleDialog(
+              title: Text('${leidos.length} polígonos en el archivo'),
+              children: [
+                for (final (i, p) in leidos.indexed)
+                  SimpleDialogOption(
+                    onPressed: () => Navigator.pop(ctx, p),
+                    child: Text('${p.nombre ?? 'Polígono ${i + 1}'} · '
+                        '≈ ${formatearNumero(hectareasAproximadas(p.puntos), decimales: 1)} ha'),
+                  ),
+              ],
+            ),
+          );
+    if (elegido == null || !mounted) return;
+    setState(() {
+      _error = null;
+      _puntos
+        ..clear()
+        ..addAll(elegido.puntos);
+      if (elegido.nombre != null && (_nombre.text.trim().isEmpty || _nombre.text == _nombreSugerido())) {
+        _nombre.text = elegido.nombre!;
+      }
+    });
   }
 
   Future<void> _guardar() async {
@@ -116,7 +165,8 @@ class _EditorPotreroPageState extends State<EditorPotreroPage> {
       cuerpo: ListView(
         padding: const EdgeInsets.fromLTRB(AgroEspacio.l, AgroEspacio.s, AgroEspacio.l, AgroEspacio.xl),
         children: [
-          Text('Toca las esquinas de la cerca en orden, dando la vuelta al potrero.',
+          Text('Toca las esquinas de la cerca en orden, dando la vuelta al potrero, '
+              'o importa el borde desde Google Earth (KML/KMZ) o un GeoJSON.',
               style: t.bodyMedium?.copyWith(color: esquema.onSurfaceVariant)),
           const SizedBox(height: AgroEspacio.s),
           MarcoMapa(
@@ -172,6 +222,11 @@ class _EditorPotreroPageState extends State<EditorPotreroPage> {
                           : '${_puntos.length} esquinas · ≈ ${formatearNumero(ha, decimales: ha < 10 ? 2 : 1)} ha',
                   style: t.titleSmall,
                 ),
+              ),
+              IconButton(
+                tooltip: 'Importar KML, KMZ o GeoJSON',
+                onPressed: _importar,
+                icon: const Icon(Icons.file_open_outlined),
               ),
               IconButton(
                 tooltip: 'Quitar la última esquina',

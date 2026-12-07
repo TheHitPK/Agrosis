@@ -49,7 +49,9 @@ public final class RecursosDtos {
             @Size(max = 2000) String observacion) {
     }
 
-    public record EstadoFuenteRequest(@NotNull FuenteAgua.Estado estado, @Size(max = 2000) String observacion) {
+    /** {@code fecha}: desde cuándo (se secó hace una semana); por defecto, ahora. */
+    public record EstadoFuenteRequest(@NotNull FuenteAgua.Estado estado, Instant fecha,
+                                      @Size(max = 2000) String observacion) {
     }
 
     /**
@@ -87,7 +89,9 @@ public final class RecursosDtos {
             LocalDate listoEl,
             /** Unidades animales (450 kg) por hectárea de los rodeos que están ahí. */
             BigDecimal cargaUaHa,
-            List<Ocupante> ocupantes) {
+            List<Ocupante> ocupantes,
+            /** Potreros activos cuyo dibujo pisa a este (aviso: alguno está mal dibujado). */
+            List<String> superpuestoCon) {
     }
 
     public record RodeoUbicacion(UUID id, String nombre, int cabezas, BigDecimal ua, UUID potreroId,
@@ -108,6 +112,19 @@ public final class RecursosDtos {
 
     public record RegistroDto(UUID id, UUID rodeoId, String rodeo, Instant entrada, Instant salida, int dias,
                               int cabezas, String observacion, boolean anulado, String motivoAnulacion) {
+    }
+
+    /** Un tramo del historial de una fuente: {@code hasta} null = sigue así. */
+    public record TramoEstadoAgua(FuenteAgua.Estado estado, Instant desde, Instant hasta, int dias,
+                                  String observacion) {
+    }
+
+    /**
+     * Historial de una fuente (lo más nuevo primero) y los días de los últimos
+     * 365 que pasó en cada estado.
+     */
+    public record HistorialFuente(FuenteAguaDto fuente, List<TramoEstadoAgua> tramos,
+                                  java.util.Map<FuenteAgua.Estado, Integer> diasUltimoAnio) {
     }
 
     public record PotreroDetalle(PotreroEstado potrero, List<RegistroDto> historial, List<FuenteAguaDto> fuentes,

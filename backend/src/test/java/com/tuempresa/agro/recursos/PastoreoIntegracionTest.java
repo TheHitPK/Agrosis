@@ -181,4 +181,73 @@ class PastoreoIntegracionTest extends IntegracionBase {
         }
         assertThat(jdbcApp.queryForObject("SELECT count(*) FROM potrero", Long.class)).isZero(); // RLS sin tenant
     }
+
+    private void estadoFuente(String t, String fuente, Map<String, Object> cuerpo) {
+        http.put().uri("/api/fuentes-agua/" + fuente + "/estado").header("Authorization", "Bearer " + t)
+                .body(cuerpo).retrieve().toBodilessEntity();
+    }
+
+    private HttpStatus estadoFuenteFallido(String t, String fuente, Map<String, Object> cuerpo) {
+        try {
+            estadoFuente(t, fuente, cuerpo);
+        } catch (HttpClientErrorException e) {
+            return HttpStatus.valueOf(e.getStatusCode().value());
+        }
+        throw new AssertionError("Se esperaba un error");
+    }
+
+    @Test
+    void potrerosSuperpuestosYHistorialDelAgua() {
+        String t = tokenNuevoCliente("Hato Superpuesto");
+        String finca = (String) post(t, "/api/establecimientos", Map.of("nombre", "La Cerca")).get("id");
+        String base = "/api/establecimientos/" + finca;
+
+        // A y B comparten la cerca (solo se tocan); C pisa la mitad de B.
+        post(t, base + "/potreros", Map.of("nombre", "A", "vertices", cuadrado(8.0, -67.5, 0.004)));
+        post(t, base + "/potreros", Map.of("nombre", "B", "vertices", cuadrado(8.0, -67.496, 0.004)));
+        var panel = post(t, base + "/potreros", Map.of("nombre", "C", "vertices", cuadrado(8.0, -67.494, 0.004)));
+        assertThat((List<?>) potrero(panel, "A").get("superpuestoCon")).isEmpty();
+        assertThat(potrero(panel, "B").get("superpuestoCon")).isEqualTo(List.of("C"));
+        assertThat(potrero(panel, "C").get("superpuestoCon")).isEqualTo(List.of("B"));
+        String c = (String) potrero(panel, "C").get("id");
+        @SuppressWarnings("unchecked")
+        var detalle = (Map<String, Object>) get(t, "/api/potreros/" + c).get("potrero");
+        assertThat(detalle.get("superpuestoCon")).isEqualTo(List.of("B"));
+
+        // Al dar de baja C, el aviso desaparece.
+        http.put().uri("/api/potreros/" + c).header("Authorization", "Bearer " + t)
+                .body(Map.of("nombre", "C", "activo", false)).retrieve().toBodilessEntity();
+        assertThat((List<?>) potrero(get(t, base + "/pastoreo"), "B").get("superpuestoCon")).isEmpty();
+
+        // Historial del agua: alta (operativa), se seca, vuelve. Solo cuentan los cambios de estado.
+        String pozo = UUID.randomUUID().toString();
+        post(t, base + "/fuentes-agua", Map.of("id", pozo, "nombre", "Pozo 1", "tipo", "POZO"));
+        estadoFuente(t, pozo, Map.of("estado", "SECA", "observacion", "Verano"));
+        estadoFuente(t, pozo, Map.of("estado", "SECA", "observacion", "Sigue seco")); // misma: solo la nota
+        estadoFuente(t, pozo, Map.of("estado", "OPERATIVA"));
+        // Antes del último cambio o en el futuro, no.
+        assertThat(estadoFuenteFallido(t, pozo, Map.of("estado", "BAJA", "fecha", hace(3))))
+                .isEqualTo(HttpStatus.CONFLICT);
+        assertThat(estadoFuenteFallido(t, pozo, Map.of("estado", "BAJA",
+                "fecha", Instant.now().plus(2, ChronoUnit.DAYS).toString()))).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        var hist = get(t, "/api/fuentes-agua/" + pozo + "/historial");
+        @SuppressWarnings("unchecked")
+        var tramos = (List<Map<String, Object>>) hist.get("tramos");
+        assertThat(tramos).extracting(x -> x.get("estado")).containsExactly("OPERATIVA", "SECA", "OPERATIVA");
+        assertThat(tramos.getFirst().get("hasta")).isNull();
+        assertThat(tramos.get(1).get("observacion")).isEqualTo("Verano");
+        @SuppressWarnings("unchecked")
+        var fuente = (Map<String, Object>) hist.get("fuente");
+        assertThat(fuente.get("estado")).isEqualTo("OPERATIVA");
+        assertThat(fuente.get("observacion")).isEqualTo("Sigue seco");
+
+        // Otro cliente no la ve.
+        try {
+            get(tokenNuevoCliente("Vecino del pozo"), "/api/fuentes-agua/" + pozo + "/historial");
+            throw new AssertionError("Se esperaba 404");
+        } catch (HttpClientErrorException e) {
+            assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        }
+    }
 }

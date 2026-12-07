@@ -133,7 +133,10 @@ Las fases 1–3 están hechas. La fase 5 se parte en dos: el registro interno de
 - **Estado al leer** (nada guardado): OCUPADO (días desde la primera entrada vigente), DESCANSO (días desde la última salida, `listoEl` = salida + objetivo), LISTO, SIN_USO, BAJA. Carga = UA/ha con UA = peso actual ÷ 450 (animales sin pesar = 1 UA), por `rodeo_id` de los animales activos.
 - **Panel único**: `GET /api/establecimientos/{id}/pastoreo` trae potreros, rodeos con su ubicación y fuentes (una sola lectura cacheable sin señal); todas las escrituras devuelven el panel recalculado.
 - Flutter: `features/potreros/` con `flutter_map` (BSD) + `latlong2`. **Teselas** configurables con `--dart-define=MAPA_TESELAS=...` y `MAPA_ATRIBUCION`; por defecto OpenStreetMap, que solo admite uso liviano: en producción usar un proveedor con clave (y vista satelital para ver las cercas). Los tests ponen `ConfigMapa.urlTeselas = null`. Dibujo tocando las esquinas; vista previa de hectáreas con proyección local (la que vale es la del servidor). Movimientos, alta de potreros/fuentes y anulación van por `enviarConCola` con la clave `pastoreo-<establecimientoId>`; editar potrero y estado de la fuente exigen conexión.
-- Pendiente: lotes (cerdos) en potreros, historial de estados del agua, aviso de superposición entre potreros, importar KML/GeoJSON o caminar la cerca con GPS.
+- **Superposición**: el panel y la ficha traen `superpuestoCon` (nombres de los potreros activos cuyo dibujo pisa más del 2 % del más chico; JTS al leer, en grados). Es un aviso, no un rechazo: las cercas compartidas solo se tocan y un error chico al marcar no cuenta. La app lo muestra en la fila y en la ficha.
+- **Historial del agua (V21)**: `cambio_estado_agua` (inmutable, RLS), una fila por cambio de estado (el alta cuenta como el primero; V21 copió el estado de las fuentes existentes). `PUT /fuentes-agua/{id}/estado` acepta `fecha` (desde cuándo; no futura ni anterior al último cambio → 409); con el mismo estado solo cambia la nota. `GET /api/fuentes-agua/{id}/historial`: tramos (lo más nuevo primero) y `diasUltimoAnio` por estado. App: tocar una fuente abre `FuenteSheet` (historial para todos; cambio de estado con escritura).
+- **Importar el borde**: el editor lee KML, KMZ (con `archive`) o GeoJSON (`potreros/importar.dart`, sin red): el borde exterior de cada Polygon/MultiPolygon o un LineString (recorrido de GPS), sin el punto de cierre y reducido a 500 vértices; si trae varios, se elige uno (el nombre se toma del archivo).
+- Pendiente: lotes (cerdos) en potreros; caminar la cerca con el GPS del teléfono.
 
 ### Manejo por lote — hecho
 - **Migración V9**: `lote` (datos del alta + columnas de proyección: `estado`, `cantidad_actual`, `muertes`, `descartes`, `vendidos`, `peso_promedio_kg`, `alimento_kg`, `huevos`, `retiro_carne_hasta`…) y `evento_lote` (hypertable de 3 meses, PK `(id, fecha)`, inmutable: `agro_app` sin `UPDATE`/`DELETE`; `lote` sin `DELETE`). RLS en ambas. Código único por finca (sin distinguir mayúsculas).
@@ -297,6 +300,7 @@ Tokens y tema: `frontend/lib/ui/tema.dart`. Antes de crear un color o un radio n
 | POST | `/api/establecimientos/{id}/pastoreo/movimientos` | escritura; mueve o saca un rodeo (idempotente) |
 | POST | `/api/pastoreo/{registroId}/anular` | escritura; solo la estadía actual |
 | POST | `/api/establecimientos/{id}/fuentes-agua` · PUT `/api/fuentes-agua/{id}/estado` | escritura |
+| GET | `/api/fuentes-agua/{id}/historial` | lectura; cambios de estado y días del último año |
 | GET/POST | `/api/establecimientos/{id}/activos` | lectura según acceso; crear: ADMIN, GERENTE |
 | GET/PUT | `/api/activos/{id}` | ficha con bitácora; editar o dar de baja: ADMIN, GERENTE |
 | POST | `/api/activos/{id}/registros` · `/api/activos/registros/{id}/anular` | escritura; idempotente por `id` |

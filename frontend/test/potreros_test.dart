@@ -109,4 +109,60 @@ void main() {
     expect(find.text('En descanso'), findsOneWidget);
     expect(find.textContaining('En Potrero 2'), findsOneWidget);
   });
+
+  testWidgets('avisa los potreros superpuestos y muestra el historial del agua', (tester) async {
+    Map<String, dynamic>? cambio;
+    final panel = _panel(movido: false);
+    for (final p in panel['potreros'] as List) {
+      (p as Map<String, dynamic>)['superpuestoCon'] = [p['id'] == 'p1' ? 'Potrero 2' : 'Potrero 1'];
+    }
+    final api = ApiClient(
+      baseUrl: 'http://api',
+      cliente: MockClient((r) async {
+        if (r.method == 'GET' && r.url.path == '/api/establecimientos/f1/pastoreo') return _json(panel);
+        if (r.method == 'GET' && r.url.path == '/api/fuentes-agua/f1/historial') {
+          return _json({
+            'fuente': (panel['fuentes'] as List).first,
+            'tramos': [
+              {'estado': 'SECA', 'desde': '2026-11-01T12:00:00Z', 'hasta': null, 'dias': 36, 'observacion': 'Verano'},
+              {'estado': 'OPERATIVA', 'desde': '2026-01-10T12:00:00Z', 'hasta': '2026-11-01T12:00:00Z', 'dias': 295,
+                'observacion': null},
+            ],
+            'diasUltimoAnio': {'OPERATIVA': 295, 'SECA': 36},
+          });
+        }
+        if (r.method == 'PUT' && r.url.path == '/api/fuentes-agua/f1/estado') {
+          cambio = jsonDecode(r.body) as Map<String, dynamic>;
+          return _json(panel);
+        }
+        return http.Response('no', 404);
+      }),
+    );
+    final sesion = Sesion(api, local: AlmacenMemoria())
+      ..perfil = const Perfil(
+        usuarioId: 'u1', nombre: 'Titular', email: 'yo@x.ve', rol: Rol.admin, clienteId: 'c1', clienteNombre: 'Hato',
+      );
+
+    await tester.binding.setSurfaceSize(const Size(500, 2000));
+    await tester.pumpWidget(MaterialApp(
+      home: PotrerosPage(sesion: sesion, establecimiento: const Establecimiento(id: 'f1', nombre: 'La Esperanza')),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('El dibujo se superpone con Potrero 2'), findsOneWidget);
+    expect(find.text('El dibujo se superpone con Potrero 1'), findsOneWidget);
+
+    await tester.tap(find.text('Jagüey del medio'));
+    await tester.pumpAndSettle();
+    expect(find.text('En el último año: seca 36 días.'), findsOneWidget);
+    expect(find.textContaining('Verano'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Operativa'));
+    await tester.pumpAndSettle();
+    expect(find.text('Desde cuándo'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Guardar'));
+    await tester.pumpAndSettle();
+    expect(cambio!['estado'], 'OPERATIVA');
+    expect(cambio!['fecha'], isNotNull);
+    expect(find.text('En el último año: seca 36 días.'), findsNothing); // se cerró la hoja
+  });
 }

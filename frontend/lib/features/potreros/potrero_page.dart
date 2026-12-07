@@ -241,6 +241,11 @@ class _Contenido extends StatelessWidget {
                 const SizedBox(height: AgroEspacio.s),
                 Text(p.observacion!, style: t.bodySmall),
               ],
+              if (p.avisoSuperposicion != null) ...[
+                const SizedBox(height: AgroEspacio.s),
+                MensajeError('${p.avisoSuperposicion}. Revisa los dos dibujos: la superficie y la carga '
+                    'cuentan la parte común dos veces.'),
+              ],
             ],
           ),
         ),

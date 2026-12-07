@@ -7,6 +7,8 @@ environment:
   sdk: ^3.13.5
 
 dependencies:
+  # Para abrir los .kmz (KML comprimido) al importar potreros.
+  archive: ^4.7.1
   drift: ^2.35.4
   drift_flutter: ^0.3.1
   file_picker: ^13.4.1

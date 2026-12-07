@@ -133,8 +133,19 @@ class _PotrerosPageState extends State<PotrerosPage> {
     _mostrar(r);
   }
 
-  Future<void> _estadoFuente(FuenteAgua f) async {
-    final r = await cambiarEstadoFuente(context, widget.sesion.api, f);
+  Future<void> _abrirFuente(FuenteAgua f) async {
+    final r = await showModalBottomSheet<PanelPastoreo>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      constraints: const BoxConstraints(maxWidth: 600),
+      builder: (_) => FuenteSheet(
+        api: widget.sesion.api,
+        fuente: f,
+        puedeEditar: widget.sesion.perfil!.rol.puedeEscribir,
+      ),
+    );
     _mostrar(r);
   }
 
@@ -184,7 +195,7 @@ class _PotrerosPageState extends State<PotrerosPage> {
                   alAbrir: _abrirPotrero,
                   alMover: puedeEscribir ? (r) => _mover(panel, rodeo: r) : null,
                   alAgregarFuente: puedeEscribir ? () => _nuevaFuente(panel) : null,
-                  alTocarFuente: puedeEscribir ? _estadoFuente : null,
+                  alTocarFuente: _abrirFuente,
                 ),
               ),
           },
@@ -209,7 +220,7 @@ class _Contenido extends StatelessWidget {
   final ValueChanged<Potrero> alAbrir;
   final ValueChanged<RodeoUbicacion>? alMover;
   final VoidCallback? alAgregarFuente;
-  final ValueChanged<FuenteAgua>? alTocarFuente;
+  final ValueChanged<FuenteAgua> alTocarFuente;
 
   @override
   Widget build(BuildContext context) {
@@ -308,7 +319,7 @@ class _Contenido extends StatelessWidget {
           ),
         for (final f in panel.fuentes) ...[
           _FilaFuente(f, potrero: panel.potrero(f.potreroId),
-              alTocar: alTocarFuente == null ? null : () => alTocarFuente!(f)),
+              alTocar: () => alTocarFuente(f)),
           sep,
         ],
       ],
@@ -344,6 +355,15 @@ class _FilaPotrero extends StatelessWidget {
                   Text([if (p.detalle.isNotEmpty) p.detalle, p.situacion].join(' · '),
                       style: t.bodySmall?.copyWith(color: esquema.onSurfaceVariant), maxLines: 2,
                       overflow: TextOverflow.ellipsis),
+                  if (p.avisoSuperposicion != null)
+                    Row(children: [
+                      Icon(Icons.warning_amber_rounded, size: 16, color: esquema.error),
+                      const SizedBox(width: AgroEspacio.xs),
+                      Expanded(
+                        child: Text(p.avisoSuperposicion!,
+                            style: t.bodySmall?.copyWith(color: esquema.error), overflow: TextOverflow.ellipsis),
+                      ),
+                    ]),
                 ],
               ),
             ),
@@ -801,51 +821,157 @@ class _FuenteAguaSheetState extends State<FuenteAguaSheet> {
   }
 }
 
-/// Diálogo para cambiar el estado de una fuente (se secó, bajó el nivel, se dañó la bomba).
-/// Exige conexión. Devuelve el panel actualizado o null.
-Future<PanelPastoreo?> cambiarEstadoFuente(BuildContext context, ApiClient api, FuenteAgua f) async {
-  var estado = f.estado;
-  final nota = TextEditingController(text: f.observacion ?? '');
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, set) => AlertDialog(
-        title: Text(f.nombre),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+// ---------------------------------------------------------------------------
+// Fuente de agua: historial y cambio de estado
+// ---------------------------------------------------------------------------
+
+/// Historial de una fuente (cuántos días estuvo seca en el año) y, con permiso
+/// de escritura, el cambio de estado (se secó, bajó el nivel, se dañó la bomba).
+/// El cambio exige conexión. Devuelve el panel actualizado o null.
+class FuenteSheet extends StatefulWidget {
+  const FuenteSheet({super.key, required this.api, required this.fuente, required this.puedeEditar});
+
+  final ApiClient api;
+  final FuenteAgua fuente;
+  final bool puedeEditar;
+
+  @override
+  State<FuenteSheet> createState() => _FuenteSheetState();
+}
+
+class _FuenteSheetState extends State<FuenteSheet> {
+  late final Future<HistorialFuente> _historial = widget.api
+      .leer('/api/fuentes-agua/${widget.fuente.id}/historial')
+      .then((j) => HistorialFuente.desdeJson(j as Map<String, dynamic>));
+  late EstadoFuente _estado = widget.fuente.estado;
+  late final _nota = TextEditingController(text: widget.fuente.observacion ?? '');
+  DateTime _fecha = DateTime.now();
+  bool _enviando = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _nota.dispose();
+    super.dispose();
+  }
+
+  Future<void> _guardar() async {
+    setState(() {
+      _enviando = true;
+      _error = null;
+    });
+    try {
+      final r = await widget.api.put('/api/fuentes-agua/${widget.fuente.id}/estado', {
+        'estado': _estado.codigo,
+        if (_estado != widget.fuente.estado) 'fecha': instanteIso(_fecha),
+        if (_nota.text.trim().isNotEmpty) 'observacion': _nota.text.trim(),
+      });
+      if (mounted) Navigator.of(context).pop(PanelPastoreo.desdeJson(r as Map<String, dynamic>));
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.mensaje);
+    } finally {
+      if (mounted) setState(() => _enviando = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final esquema = Theme.of(context).colorScheme;
+    const sep = SizedBox(height: AgroEspacio.m);
+    final f = widget.fuente;
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(AgroEspacio.l, 0, AgroEspacio.l, AgroEspacio.l),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Wrap(spacing: AgroEspacio.s, runSpacing: AgroEspacio.s, children: [
-              for (final e in EstadoFuente.values)
-                ChoiceChip(
-                  label: Text(e.etiqueta),
-                  selected: estado == e,
-                  showCheckmark: false,
-                  onSelected: (_) => set(() => estado = e),
-                ),
-            ]),
-            const SizedBox(height: AgroEspacio.m),
-            TextField(controller: nota, decoration: const InputDecoration(labelText: 'Nota (opcional)')),
+            Text(f.nombre, style: t.headlineSmall),
+            Text('${f.tipo.etiqueta} · ${f.estado.etiqueta.toLowerCase()} desde el ${formatearFecha(f.estadoDesde)}',
+                style: t.bodyMedium?.copyWith(color: esquema.onSurfaceVariant)),
+            if (widget.puedeEditar) ...[
+              sep,
+              Text('Estado', style: t.labelLarge),
+              const SizedBox(height: AgroEspacio.s),
+              Wrap(spacing: AgroEspacio.s, runSpacing: AgroEspacio.s, children: [
+                for (final e in EstadoFuente.values)
+                  ChoiceChip(
+                    label: Text(e.etiqueta),
+                    selected: _estado == e,
+                    showCheckmark: false,
+                    onSelected: (_) => setState(() => _estado = e),
+                  ),
+              ]),
+              if (_estado != f.estado) ...[
+                sep,
+                CampoFecha(etiqueta: 'Desde cuándo', valor: _fecha,
+                    alCambiar: (d) => setState(() => _fecha = d ?? _fecha)),
+              ],
+              sep,
+              TextField(
+                controller: _nota,
+                decoration: const InputDecoration(labelText: 'Nota (opcional)'),
+                textCapitalization: TextCapitalization.sentences,
+              ),
+              if (_error != null) ...[sep, MensajeError(_error!)],
+              sep,
+              BotonPrincipal(texto: 'Guardar', cargando: _enviando, alPresionar: _guardar),
+            ],
+            const SizedBox(height: AgroEspacio.l),
+            Text('Historial', style: t.titleMedium),
+            const SizedBox(height: AgroEspacio.s),
+            FutureBuilder<HistorialFuente>(
+              future: _historial,
+              builder: (context, snap) {
+                if (snap.connectionState != ConnectionState.done) {
+                  return const Padding(
+                    padding: EdgeInsets.all(AgroEspacio.m),
+                    child: Center(child: CircularProgressIndicator()),
+                  );
+                }
+                if (snap.hasError) {
+                  return Text(
+                      snap.error is ApiException ? (snap.error as ApiException).mensaje : 'No se pudo cargar',
+                      style: t.bodySmall?.copyWith(color: esquema.error));
+                }
+                final h = snap.data!;
+                final problemas = [
+                  for (final e in EstadoFuente.values)
+                    if (e.problema && (h.diasUltimoAnio[e] ?? 0) > 0) '${e.etiqueta.toLowerCase()} ${h.diasUltimoAnio[e]} días',
+                ];
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      problemas.isEmpty
+                          ? 'En el último año estuvo operativa todo el tiempo registrado.'
+                          : 'En el último año: ${problemas.join(', ')}.',
+                      style: t.bodyMedium,
+                    ),
+                    const SizedBox(height: AgroEspacio.s),
+                    for (final tramo in h.tramos)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        leading: Icon(Icons.water_drop_outlined,
+                            color: tramo.estado.problema ? esquema.error : esquema.primary),
+                        title: Text(tramo.estado.etiqueta),
+                        subtitle: Text([
+                          tramo.hasta == null
+                              ? 'Desde el ${formatearFecha(tramo.desde)}'
+                              : '${formatearFecha(tramo.desde)} – ${formatearFecha(tramo.hasta!)}',
+                          '${tramo.dias} ${tramo.dias == 1 ? 'día' : 'días'}',
+                          ?tramo.observacion,
+                        ].join(' · ')),
+                      ),
+                  ],
+                );
+              },
+            ),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Guardar')),
-        ],
       ),
-    ),
-  );
-  final texto = nota.text.trim();
-  nota.dispose();
-  if (ok != true || !context.mounted) return null;
-  try {
-    final r = await api.put('/api/fuentes-agua/${f.id}/estado', {
-      'estado': estado.codigo,
-      if (texto.isNotEmpty) 'observacion': texto,
-    });
-    return PanelPastoreo.desdeJson(r as Map<String, dynamic>);
-  } on ApiException catch (e) {
-    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.mensaje)));
-    return null;
+    );
   }
 }

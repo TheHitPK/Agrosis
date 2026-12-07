@@ -99,7 +99,8 @@ class Potrero {
         diasDescanso = (j['diasDescanso'] as num?)?.toInt(),
         listoEl = _fecha(j['listoEl']),
         cargaUaHa = _num(j['cargaUaHa']),
-        ocupantes = [for (final o in j['ocupantes'] as List<dynamic>) Ocupante.desdeJson(o as Map<String, dynamic>)];
+        ocupantes = [for (final o in j['ocupantes'] as List<dynamic>) Ocupante.desdeJson(o as Map<String, dynamic>)],
+        superpuestoCon = [for (final n in (j['superpuestoCon'] as List<dynamic>?) ?? const []) n as String];
 
   final String id;
   final String nombre;
@@ -117,7 +118,13 @@ class Potrero {
   final double? cargaUaHa;
   final List<Ocupante> ocupantes;
 
+  /// Potreros cuyo dibujo pisa a este (alguno está mal dibujado).
+  final List<String> superpuestoCon;
+
   bool get tieneMapa => vertices != null && vertices!.length >= 3;
+
+  String? get avisoSuperposicion =>
+      superpuestoCon.isEmpty ? null : 'El dibujo se superpone con ${superpuestoCon.join(', ')}';
 
   /// "Ocupado hace 12 días por Vacas paridas", "Descansa 10 de 28 días"...
   String get situacion => switch (estado) {
@@ -179,6 +186,40 @@ class FuenteAgua {
   final EstadoFuente estado;
   final DateTime estadoDesde;
   final String? observacion;
+}
+
+/// Un tramo del historial de una fuente; [hasta] null = sigue así.
+class TramoEstadoAgua {
+  TramoEstadoAgua.desdeJson(Map<String, dynamic> j)
+      : estado = EstadoFuente.desde(j['estado'] as String),
+        desde = DateTime.parse(j['desde'] as String),
+        hasta = _fecha(j['hasta']),
+        dias = (j['dias'] as num).toInt(),
+        observacion = j['observacion'] as String?;
+
+  final EstadoFuente estado;
+  final DateTime desde;
+  final DateTime? hasta;
+  final int dias;
+  final String? observacion;
+}
+
+class HistorialFuente {
+  HistorialFuente.desdeJson(Map<String, dynamic> j)
+      : fuente = FuenteAgua.desdeJson(j['fuente'] as Map<String, dynamic>),
+        tramos = [for (final t in j['tramos'] as List<dynamic>) TramoEstadoAgua.desdeJson(t as Map<String, dynamic>)],
+        diasUltimoAnio = {
+          for (final e in (j['diasUltimoAnio'] as Map<String, dynamic>).entries)
+            EstadoFuente.desde(e.key): (e.value as num).toInt(),
+        };
+
+  final FuenteAgua fuente;
+
+  /// Lo más nuevo primero.
+  final List<TramoEstadoAgua> tramos;
+
+  /// Días de los últimos 365 en cada estado (los que no aparecen, 0).
+  final Map<EstadoFuente, int> diasUltimoAnio;
 }
 
 class PanelPastoreo {

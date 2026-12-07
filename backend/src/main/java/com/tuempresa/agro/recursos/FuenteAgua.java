@@ -74,14 +74,17 @@ public class FuenteAgua {
         this.observacion = observacion;
     }
 
-    void cambiarEstado(Estado nuevo, String observacion) {
-        if (nuevo != estado) {
+    /** Devuelve true si el estado cambió (y hay que dejarlo en el historial). */
+    boolean cambiarEstado(Estado nuevo, Instant desde, String observacion) {
+        boolean cambio = nuevo != estado;
+        if (cambio) {
             estado = nuevo;
-            estadoDesde = Instant.now();
+            estadoDesde = desde;
         }
         if (observacion != null) {
             this.observacion = observacion;
         }
+        return cambio;
     }
 
     public UUID getId() { return id; }

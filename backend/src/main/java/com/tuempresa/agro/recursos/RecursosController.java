@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.tuempresa.agro.recursos.RecursosDtos.AnulacionRequest;
 import com.tuempresa.agro.recursos.RecursosDtos.EstadoFuenteRequest;
 import com.tuempresa.agro.recursos.RecursosDtos.FuenteAguaRequest;
+import com.tuempresa.agro.recursos.RecursosDtos.HistorialFuente;
 import com.tuempresa.agro.recursos.RecursosDtos.MovimientoRequest;
 import com.tuempresa.agro.recursos.RecursosDtos.PanelPastoreo;
 import com.tuempresa.agro.recursos.RecursosDtos.PotreroDetalle;
@@ -63,6 +64,11 @@ public class RecursosController {
     @PutMapping("/fuentes-agua/{fuenteId}/estado")
     public PanelPastoreo estadoFuente(@PathVariable UUID fuenteId, @Valid @RequestBody EstadoFuenteRequest req) {
         return recursos.cambiarEstadoFuente(fuenteId, req);
+    }
+
+    @GetMapping("/fuentes-agua/{fuenteId}/historial")
+    public HistorialFuente historialFuente(@PathVariable UUID fuenteId) {
+        return recursos.historialFuente(fuenteId);
     }
 
     /** Mover un rodeo de potrero (o sacarlo). Con el mismo id, un reintento no duplica. */
