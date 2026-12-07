@@ -204,6 +204,10 @@ public class LoteService {
         Integer cantidad = tipo == Tipo.TRASLADO ? Integer.valueOf(l.getCantidadActual()) : r.cantidad();
         EventoLote nuevo = new EventoLote(r.id(), fecha, l, tipo, cantidad, r.kg(), datos, r.observacion(), u.id());
         ProyeccionLote.Estado estado = recalcular(l, List.of(nuevo)); // valida el saldo antes de guardar
+        if (estado.ventasEnRetiroCarne().contains(nuevo.getId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Ese día el lote estaba en período de retiro de "
+                    + "carne por un medicamento aplicado: no se puede vender para consumo");
+        }
         if (estado.ventasEnRetiro().contains(nuevo.getId())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Ese día el lote estaba en retiro de huevo "
                     + "por un tratamiento: sus huevos no se pueden vender para consumo");
@@ -259,11 +263,7 @@ public class LoteService {
             }
             case VENTA -> {
                 LocalDate dia = fecha.atZone(AnimalService.ZONA).toLocalDate();
-                if (l.enRetiroCarne(dia)) {
-                    throw new ResponseStatusException(HttpStatus.CONFLICT,
-                            "El lote está en período de retiro de carne hasta el " + l.getRetiroCarneHasta()
-                                    + ": no se puede vender para consumo antes de esa fecha");
-                }
+                // El retiro de carne se valida en la proyección (cuentan las aplicaciones anteriores a la venta).
                 guias.exigirSiCorresponde(l.getClienteId(), datos);
                 Object guiaId = datos.get(GuiasDeVenta.DATO_GUIA);
                 if (guiaId != null) {

@@ -126,6 +126,9 @@ class LotesIntegracionTest extends IntegracionBase {
         assertThat(num(datos.get("costoUsd"))).isEqualTo(10.0);
         assertThat(lote(d).get("retiroCarneHasta")).isNotNull();
         assertThat(postFallido(t, ev, Map.of("tipo", "VENTA", "cantidad", 50))).isEqualTo(HttpStatus.CONFLICT);
+        // Una venta de antes del tratamiento (cargada tarde) sí.
+        d = post(t, ev, Map.of("tipo", "VENTA", "fecha", hace(2), "cantidad", 50));
+        assertThat(lote(d).get("cantidadActual")).isEqualTo(450);
         assertThat(postFallido(t, ev, Map.of("tipo", "DESCARTE"))).isEqualTo(HttpStatus.BAD_REQUEST);
 
         // Otro cliente no ve el lote.

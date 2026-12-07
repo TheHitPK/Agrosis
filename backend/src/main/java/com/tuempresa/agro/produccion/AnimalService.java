@@ -282,9 +282,10 @@ public class AnimalService {
         switch (tipo) {
             case VENTA -> {
                 LocalDate dia = fecha.atZone(ZONA).toLocalDate();
-                if (a.enRetiroCarne(dia)) {
+                LocalDate retiro = retiroCarneAl(a, fecha);
+                if (retiro != null && !dia.isAfter(retiro)) {
                     throw new ResponseStatusException(HttpStatus.CONFLICT,
-                            "El animal está en período de retiro de carne hasta el " + a.getRetiroCarneHasta()
+                            "El animal está en período de retiro de carne hasta el " + retiro
                                     + " por un medicamento aplicado: no se puede vender para consumo antes de esa fecha");
                 }
                 guias.exigirSiCorresponde(a.getClienteId(), datos);
@@ -518,6 +519,26 @@ public class AnimalService {
                         && e.dato(ProyeccionAnimal.DATO_TORO) != null && !anulados.contains(e.getId().toString()))
                 .findFirst()
                 .map(e -> UUID.fromString(e.dato(ProyeccionAnimal.DATO_TORO)))
+                .orElse(null);
+    }
+
+    /**
+     * Retiro de carne vigente en {@code fecha}: solo cuentan las aplicaciones
+     * anteriores (una venta vieja cargada tarde no la frena un tratamiento de hoy).
+     */
+    private LocalDate retiroCarneAl(Animal a, Instant fecha) {
+        if (a.getRetiroCarneHasta() == null) {
+            return null;
+        }
+        List<EventoAnimal> historial =
+                eventos.findByClienteIdAndAnimalIdOrderByFechaDescRegistradoEnDesc(a.getClienteId(), a.getId());
+        Set<String> anulados = anulados(historial);
+        return historial.stream()
+                .filter(e -> !e.getFecha().isAfter(fecha) && !anulados.contains(e.getId().toString()))
+                .map(e -> e.dato(ProyeccionAnimal.DATO_RETIRO_CARNE))
+                .filter(java.util.Objects::nonNull)
+                .map(LocalDate::parse)
+                .max(LocalDate::compareTo)
                 .orElse(null);
     }
 

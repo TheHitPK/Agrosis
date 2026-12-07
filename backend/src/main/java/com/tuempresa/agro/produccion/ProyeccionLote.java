@@ -42,6 +42,7 @@ public final class ProyeccionLote {
      * @param huevosEnRetiro     recogidos (sin los rotos) durante un retiro: se descartan, no se venden
      * @param ventasEnRetiro     ventas de huevos con fecha dentro de un retiro (según los tratamientos anteriores)
      * @param ventasSinAptos     ventas de huevos que solo alcanzaban con huevos del retiro
+     * @param ventasEnRetiroCarne ventas de animales con fecha dentro de un retiro de carne (aplicaciones anteriores)
      */
     public record Estado(int inicial, int actual, int muertes, int descartes, int vendidos,
                          BigDecimal pesoPromedioKg, Instant fechaUltimoPeso, BigDecimal alimentoKg, long huevos,
@@ -49,7 +50,7 @@ public final class ProyeccionLote {
                          Instant cerradoEn, long huevosVendidos, long huevosEnExistencia,
                          UUID establecimientoId, boolean trasladado, String ubicacion, Instant ultimoTraslado,
                          LocalDate retiroHuevoHasta, long huevosEnRetiro, Set<UUID> ventasEnRetiro,
-                         Set<UUID> ventasSinAptos) {
+                         Set<UUID> ventasSinAptos, Set<UUID> ventasEnRetiroCarne) {
     }
 
     /** Una salida dejaría el lote con animales negativos en esa fecha. */
@@ -83,6 +84,7 @@ public final class ProyeccionLote {
         // Aptos para la venta; los recogidos en retiro no entran (se descartan).
         long aptos = 0, enRetiro = 0;
         Set<UUID> ventasEnRetiro = new java.util.HashSet<>(), ventasSinAptos = new java.util.HashSet<>();
+        Set<UUID> ventasEnRetiroCarne = new java.util.HashSet<>();
         UUID finca = null;
         String ubicacion = null;
         Instant ultimoTraslado = null;
@@ -104,6 +106,10 @@ public final class ProyeccionLote {
                 case DESCARTE -> descartes += c;
                 case VENTA -> {
                     vendidos += c;
+                    // Retiro de carne vigente ese día según las aplicaciones anteriores.
+                    if (retiro != null && !e.getFecha().atZone(AnimalService.ZONA).toLocalDate().isAfter(retiro)) {
+                        ventasEnRetiroCarne.add(e.getId());
+                    }
                     if (e.getKg() != null) {
                         kgVendidos = kgVendidos.add(e.getKg());
                     } else if (peso != null) {
@@ -174,7 +180,7 @@ public final class ProyeccionLote {
                 alimento.setScale(2, RoundingMode.HALF_UP), huevos, retiro,
                 kgVendidos.setScale(3, RoundingMode.HALF_UP), pesoIngreso, cerradoEn, huevosVendidos, aptos,
                 finca, ultimoTraslado != null, ubicacion, ultimoTraslado, retiroHuevo, enRetiro, ventasEnRetiro,
-                ventasSinAptos);
+                ventasSinAptos, ventasEnRetiroCarne);
     }
 
     private static LocalDate masTarde(LocalDate actual, String hasta) {

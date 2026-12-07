@@ -70,6 +70,14 @@ class SanidadIntegracionTest extends IntegracionBase {
         Map<String, Object> venta = Map.of("tipo", "VENTA", "datos", Map.of("precioUsd", 900));
         assertThat(postFallido(token, "/api/animales/" + id + "/eventos", venta)).isEqualTo(HttpStatus.CONFLICT);
 
+        // Otra vaca tratada hoy pero vendida ayer (venta cargada tarde, sin señal): pasa.
+        String otra = vaca("V-11");
+        post(token, ruta("/sanidad/aplicaciones"), Map.of("tipo", "TRATAMIENTO", "productoId", antibiotico,
+                "dosis", 20, "animalIds", List.of(otra), "diagnostico", "Neumonía"));
+        post(token, "/api/animales/" + otra + "/eventos", Map.of("tipo", "VENTA",
+                "fecha", java.time.Instant.now().minus(1, java.time.temporal.ChronoUnit.DAYS).toString(),
+                "datos", Map.of("precioUsd", 900)));
+
         // Si el tratamiento se cargó por error, al anularlo el retiro desaparece.
         String tratamientoId = (String) eventos(get(token, "/api/animales/" + id)).stream()
                 .filter(e -> "TRATAMIENTO".equals(e.get("tipo"))).findFirst().orElseThrow().get("id");
