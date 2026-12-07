@@ -252,7 +252,15 @@ class PeriodoFinanciero {
         gastosPorCategoria = {
           for (final e in (j['gastosPorCategoria'] as Map<String, dynamic>).entries)
             CategoriaGasto.desde(e.key): (e.value as num).toDouble(),
-        };
+        },
+        alquileresCobradosUsd = (j['alquileresCobradosUsd'] as num? ?? 0).toDouble(),
+        alquileresPagadosUsd = (j['alquileresPagadosUsd'] as num? ?? 0).toDouble();
+
+  /// Pagos recibidos y hechos de alquileres: cuentan en el balance.
+  final double alquileresCobradosUsd;
+  final double alquileresPagadosUsd;
+
+  double get alquileresNetoUsd => alquileresCobradosUsd - alquileresPagadosUsd;
 
   final DateTime inicio;
   final double gastosUsd;
@@ -263,7 +271,8 @@ class PeriodoFinanciero {
   final int ventasSinPrecio;
   final Map<CategoriaGasto, double> gastosPorCategoria;
 
-  bool get tieneMovimiento => gastosUsd != 0 || ventasUsd != 0 || cabezasVendidas > 0;
+  bool get tieneMovimiento =>
+      gastosUsd != 0 || ventasUsd != 0 || cabezasVendidas > 0 || alquileresCobradosUsd != 0 || alquileresPagadosUsd != 0;
 }
 
 class ResumenFinanciero {

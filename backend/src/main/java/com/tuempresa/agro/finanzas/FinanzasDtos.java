@@ -145,6 +145,10 @@ public final class FinanzasDtos {
     }
 
     // ---------- Resumen ----------
+    /**
+     * Balance = ventas + alquileres cobrados − gastos − alquileres pagados. Los
+     * alquileres cuentan por caja (los PAGO registrados), no por lo devengado.
+     */
     public record PeriodoFinanciero(
             LocalDate inicio,
             BigDecimal gastosUsd,
@@ -154,7 +158,11 @@ public final class FinanzasDtos {
             BigDecimal kgVendidos,
             /** Ventas sin precio registrado: el balance las subestima. */
             int ventasSinPrecio,
-            Map<CategoriaGasto, BigDecimal> gastosPorCategoria) {
+            Map<CategoriaGasto, BigDecimal> gastosPorCategoria,
+            /** Pagos recibidos de alquileres DADOS (incluye pastaje). */
+            BigDecimal alquileresCobradosUsd,
+            /** Pagos hechos de alquileres TOMADOS. */
+            BigDecimal alquileresPagadosUsd) {
     }
 
     public record TotalCategoria(CategoriaGasto categoria, String etiqueta, BigDecimal totalUsd) {
@@ -167,6 +175,8 @@ public final class FinanzasDtos {
             List<TotalCategoria> gastosPorCategoria,
             BigDecimal totalGastosUsd,
             BigDecimal totalVentasUsd,
-            BigDecimal balanceUsd) {
+            BigDecimal balanceUsd,
+            BigDecimal totalAlquileresCobradosUsd,
+            BigDecimal totalAlquileresPagadosUsd) {
     }
 }

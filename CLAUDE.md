@@ -121,7 +121,8 @@ Las fases 1–3 están hechas. La fase 5 se parte en dos: el registro interno de
 - **Acceso**: la bitácora la lleva cualquiera con escritura en la finca (offline, `enviarConCola` con `animalId: activo.id`); alta/edición de activos y todo `AlquileresController` es ADMIN/GERENTE (montos de gestión). La ficha del activo solo trae sus alquileres a ADMIN/GERENTE.
 - Flutter: `features/activos/` (ícono del tractor en la finca; segmento Maquinaria/Alquileres para gestión). Los alquileres asumen conexión, como finanzas; la contraparte es un `contacto` (se puede crear desde la hoja).
 - La ficha trae `gastos` (lo imputado en finanzas: combustible, repuestos…) para ADMIN/GERENTE.
-- Pendiente: llevar cobros y pagos de alquileres al balance de finanzas (hoy no suman, para no duplicar si la factura también se carga como gasto), mover un activo de finca, depreciación.
+- **En finanzas** (decisión del usuario, dic 2026): el resumen suma los `PAGO` vigentes de alquileres por caja (no lo devengado): DADO = `alquileresCobradosUsd`, TOMADO = `alquileresPagadosUsd`; balance = ventas + cobrados − gastos − pagados. No son una categoría de gasto: la app avisa que no se carguen también como gasto.
+- Pendiente: mover un activo de finca, depreciación.
 
 ### Potreros, agua y pastoreo — hecho (`recursos`)
 - **Migración V10**: `potrero` (`poligono geometry(Polygon,4326)` con índice GIST y `CHECK ST_IsValid`, `superficie_ha`, `pasto`, `descanso_objetivo_dias`, `activo`), `fuente_agua` (tipo POZO/JAGUEY/LAGUNA/RIO/QUEBRADA/MANANTIAL/TANQUE/BEBEDERO, punto opcional, estado OPERATIVA/BAJA/SECA/DANADA con `estado_desde`) y `registro_pastoreo` (una fila por **estadía** de un rodeo en un potrero; `salida` NULL = sigue ahí). RLS en las tres; sin `DELETE` (baja con `activo`, estadías con `anulado`).

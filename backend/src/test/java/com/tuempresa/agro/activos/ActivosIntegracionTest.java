@@ -196,6 +196,20 @@ class ActivosIntegracionTest extends IntegracionBase {
         assertThat(activo(fichaTractor).get("alquiladoA")).isNull();
         assertThat((List<?>) fichaTractor.get("alquileres")).hasSize(1);
 
+        // El balance de finanzas cuenta lo cobrado y lo pagado de los alquileres (no lo devengado).
+        String galpon = (String) alquiler(post(t, base + "/alquileres", Map.of("sentido", "TOMADO", "objeto",
+                "INSTALACION", "contactoId", vecino, "descripcion", "Galpón", "modalidad", "FIJO", "tarifaUsd", 150,
+                "inicio", hoy.toString()))).get("id");
+        String pagoGalpon = UUID.randomUUID().toString();
+        post(t, "/api/alquileres/" + galpon + "/movimientos", Map.of("id", pagoGalpon, "tipo", "PAGO", "montoUsd", 150));
+        var resumen = get(t, "/api/finanzas/resumen?periodo=ANIO&establecimientoId=" + finca);
+        assertThat(num(resumen.get("totalAlquileresCobradosUsd"))).isEqualTo(280.0);
+        assertThat(num(resumen.get("totalAlquileresPagadosUsd"))).isEqualTo(150.0);
+        assertThat(num(resumen.get("balanceUsd"))).isEqualTo(130.0);
+        post(t, "/api/alquileres/movimientos/" + pagoGalpon + "/anular", Map.of("motivo", "Duplicado"));
+        resumen = get(t, "/api/finanzas/resumen?periodo=ANIO&establecimientoId=" + finca);
+        assertThat(num(resumen.get("balanceUsd"))).isEqualTo(280.0);
+
         // ------------------------------------------------------------ permisos
         String email = "op+" + UUID.randomUUID() + "@x.ve";
         var invitado = post(t, "/api/usuarios", Map.of("nombre", "Operador", "email", email, "rol", "OPERADOR",

@@ -80,7 +80,20 @@ public class ResumenFinancieroService {
               %s
             """;
 
+    /** Pagos de alquileres vigentes (ni el pago ni el alquiler anulados). */
+    private static final String SQL_ALQUILERES = """
+            SELECT m.fecha, a.sentido, m.monto_usd
+            FROM movimiento_alquiler m
+            JOIN alquiler a ON a.id = m.alquiler_id AND a.cliente_id = m.cliente_id
+            WHERE m.cliente_id = :cliente AND m.tipo = 'PAGO' AND NOT m.anulado AND NOT a.anulado
+              AND m.fecha >= :desde AND m.fecha < :hasta
+              %s
+            """;
+
     record FilaGasto(LocalDate fecha, CategoriaGasto categoria, BigDecimal montoUsd) {
+    }
+
+    record FilaAlquiler(LocalDate fecha, boolean cobrado, BigDecimal montoUsd) {
     }
 
     private final JdbcClient jdbc;
@@ -144,15 +157,32 @@ public class ResumenFinancieroService {
             }
         }
 
+        for (FilaAlquiler m : consultarAlquileres(u.clienteId(), establecimientoId, rango)) {
+            Acumulado a = porPeriodo.get(periodo.inicioDe(m.fecha()));
+            if (a == null) {
+                continue;
+            }
+            if (m.cobrado()) {
+                a.cobrados = a.cobrados.add(m.montoUsd());
+            } else {
+                a.pagados = a.pagados.add(m.montoUsd());
+            }
+        }
+
         List<PeriodoFinanciero> periodos = new ArrayList<>();
         BigDecimal totalGastos = BigDecimal.ZERO;
         BigDecimal totalVentas = BigDecimal.ZERO;
+        BigDecimal totalCobrados = BigDecimal.ZERO;
+        BigDecimal totalPagados = BigDecimal.ZERO;
         for (var e : porPeriodo.entrySet()) {
             Acumulado a = e.getValue();
-            periodos.add(new PeriodoFinanciero(e.getKey(), a.gastos, a.ventas, a.ventas.subtract(a.gastos),
-                    a.cabezas, a.kg, a.sinPrecio, a.porCategoria));
+            BigDecimal balance = a.ventas.add(a.cobrados).subtract(a.gastos).subtract(a.pagados);
+            periodos.add(new PeriodoFinanciero(e.getKey(), a.gastos, a.ventas, balance,
+                    a.cabezas, a.kg, a.sinPrecio, a.porCategoria, a.cobrados, a.pagados));
             totalGastos = totalGastos.add(a.gastos);
             totalVentas = totalVentas.add(a.ventas);
+            totalCobrados = totalCobrados.add(a.cobrados);
+            totalPagados = totalPagados.add(a.pagados);
         }
         List<TotalCategoria> categorias = totalesCategoria.entrySet().stream()
                 .sorted(Map.Entry.<CategoriaGasto, BigDecimal>comparingByValue(Comparator.reverseOrder()))
@@ -160,7 +190,22 @@ public class ResumenFinancieroService {
                 .toList();
 
         return new ResumenFinanciero(periodo, establecimientoId, periodos, categorias, totalGastos, totalVentas,
-                totalVentas.subtract(totalGastos));
+                totalVentas.add(totalCobrados).subtract(totalGastos).subtract(totalPagados), totalCobrados,
+                totalPagados);
+    }
+
+    private List<FilaAlquiler> consultarAlquileres(UUID clienteId, UUID establecimientoId, Periodo.Rango rango) {
+        var q = jdbc.sql(SQL_ALQUILERES.formatted(establecimientoId == null ? "" : "AND a.establecimiento_id = :est"))
+                .param("cliente", clienteId)
+                .param("desde", rango.desde())
+                .param("hasta", rango.hasta());
+        if (establecimientoId != null) {
+            q = q.param("est", establecimientoId);
+        }
+        return q.query((rs, i) -> new FilaAlquiler(
+                rs.getObject("fecha", LocalDate.class),
+                "DADO".equals(rs.getString("sentido")),
+                rs.getBigDecimal("monto_usd"))).list();
     }
 
     // ------------------------------------------------------------------ consultas
@@ -211,6 +256,8 @@ public class ResumenFinancieroService {
         BigDecimal gastos = BigDecimal.ZERO;
         BigDecimal ventas = BigDecimal.ZERO;
         BigDecimal kg = BigDecimal.ZERO;
+        BigDecimal cobrados = BigDecimal.ZERO;
+        BigDecimal pagados = BigDecimal.ZERO;
         int cabezas;
         int sinPrecio;
         final Map<CategoriaGasto, BigDecimal> porCategoria = new EnumMap<>(CategoriaGasto.class);

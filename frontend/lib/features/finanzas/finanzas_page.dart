@@ -297,6 +297,21 @@ class _ResumenTabState extends State<_ResumenTab> with _Recargable<_ResumenTab, 
                       subirEsBueno: false,
                     ),
                   ]),
+                  if (actual.alquileresCobradosUsd != 0 || actual.alquileresPagadosUsd != 0) ...[
+                    const SizedBox(height: AgroEspacio.s),
+                    Row(children: [
+                      Icon(Icons.handshake_outlined, size: 18, color: esquema.onSurfaceVariant),
+                      const SizedBox(width: AgroEspacio.s),
+                      Expanded(
+                        child: Text(
+                          'El balance incluye alquileres: cobrados USD ${formatearMonto(actual.alquileresCobradosUsd)}'
+                          ' · pagados USD ${formatearMonto(actual.alquileresPagadosUsd)}. No cargues esos pagos '
+                          'también como gasto.',
+                          style: t.bodySmall?.copyWith(color: esquema.onSurfaceVariant),
+                        ),
+                      ),
+                    ]),
+                  ],
                   if (sinPrecio > 0) ...[
                     const SizedBox(height: AgroEspacio.s),
                     Row(children: [
@@ -339,6 +354,7 @@ class _ResumenTabState extends State<_ResumenTab> with _Recargable<_ResumenTab, 
           capitalizar(etiquetaLarga(_periodo, p[i].inicio)),
           'Ventas USD ${formatearMonto(p[i].ventasUsd)}',
           'Gastos USD ${formatearMonto(p[i].gastosUsd)}',
+          if (p[i].alquileresNetoUsd != 0) 'Alquileres (neto) USD ${formatearMonto(p[i].alquileresNetoUsd)}',
           'Balance USD ${formatearMonto(p[i].balanceUsd)}',
           if (p[i].cabezasVendidas > 0) '${p[i].cabezasVendidas} cabezas vendidas',
         ];
@@ -369,7 +385,7 @@ class _ResumenTabState extends State<_ResumenTab> with _Recargable<_ResumenTab, 
         );
     // Una medida por gráfica (nunca dos escalas en el mismo eje).
     return [
-      tarjeta('Balance por ${_periodo.singular}', 'USD · ventas menos gastos (negativo = pérdida)',
+      tarjeta('Balance por ${_periodo.singular}', 'USD · ventas y alquileres cobrados menos gastos y alquileres pagados (negativo = pérdida)',
           [for (final x in p) x.tieneMovimiento ? x.balanceUsd : null]),
       tarjeta('Ventas por ${_periodo.singular}', 'USD', [for (final x in p) x.ventasUsd == 0 ? null : x.ventasUsd]),
       tarjeta('Gastos por ${_periodo.singular}', 'USD', [for (final x in p) x.gastosUsd == 0 ? null : x.gastosUsd]),
@@ -440,6 +456,7 @@ class _ResumenTabState extends State<_ResumenTab> with _Recargable<_ResumenTab, 
             DataColumn(label: Text('Periodo')),
             DataColumn(label: Text('Ventas USD'), numeric: true),
             DataColumn(label: Text('Gastos USD'), numeric: true),
+            DataColumn(label: Text('Alquileres USD'), numeric: true, tooltip: 'Cobrados menos pagados'),
             DataColumn(label: Text('Balance USD'), numeric: true),
             DataColumn(label: Text('Cabezas'), numeric: true),
             DataColumn(label: Text('Kg vendidos'), numeric: true),
@@ -450,6 +467,7 @@ class _ResumenTabState extends State<_ResumenTab> with _Recargable<_ResumenTab, 
                 DataCell(Text(capitalizar(etiquetaLarga(_periodo, x.inicio)))),
                 DataCell(Text(formatearMonto(x.ventasUsd), style: numeros)),
                 DataCell(Text(formatearMonto(x.gastosUsd), style: numeros)),
+                DataCell(Text(formatearMonto(x.alquileresNetoUsd), style: numeros)),
                 DataCell(Text(formatearMonto(x.balanceUsd), style: numeros)),
                 DataCell(Text('${x.cabezasVendidas}', style: numeros)),
                 DataCell(Text(formatearNumero(x.kgVendidos), style: numeros)),
