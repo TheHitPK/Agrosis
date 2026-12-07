@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:agro_app/core/api.dart';
 import 'package:agro_app/features/produccion/modelos.dart';
 import 'package:agro_app/features/produccion/nuevo_evento_sheet.dart';
+import 'package:agro_app/features/produccion/venta_varios_page.dart';
 import 'package:agro_app/features/sanidad/guias.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -42,6 +43,66 @@ void _pantallaAlta(WidgetTester tester) {
 }
 
 void main() {
+  test('el precio total se reparte por peso y el último se lleva el redondeo', () {
+    expect(repartirPrecio(ModoPrecio.total, 1000, [500, 300], [null, null]), [625, 375]);
+    expect(repartirPrecio(ModoPrecio.total, 100, [null, 300, 200], [null, null, null]), [33.33, 33.33, 33.34]);
+    expect(repartirPrecio(ModoPrecio.porKilo, 2, [400, null], [null, null]), [800, null]);
+  });
+
+  testWidgets('vende varios animales de la guía de una vez', (tester) async {
+    Map<String, dynamic>? enviado;
+    final api = ApiClient(
+      baseUrl: 'http://api',
+      cliente: MockClient((r) async {
+        if (r.method == 'POST' && r.url.path == '/api/establecimientos/f1/ventas-animales') {
+          enviado = jsonDecode(r.body) as Map<String, dynamic>;
+          return _json({'ventaId': enviado!['id'], 'registradas': 2, 'yaRegistradas': 0, 'animales': []}, 201);
+        }
+        return http.Response('no', 404);
+      }),
+    );
+    _pantallaAlta(tester);
+    bool? resultado;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async => resultado = await Navigator.of(context).push<bool>(MaterialPageRoute(
+              builder: (_) => VentaVariosPage(
+                api: api,
+                establecimientoId: 'f1',
+                guia: Guia.desdeJson(_guia('g1', 'SIG-9', 'VIGENTE')),
+                animales: const [AnimalRef('a1', 'V-1', null), AnimalRef('a2', 'V-2', null), AnimalRef('a3', 'V-3', null)],
+              ),
+            )),
+            child: const Text('abrir'),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('abrir'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.widgetWithText(TextFormField, 'Precio total'), '1000');
+    final pesos = find.widgetWithText(TextFormField, 'Peso');
+    await tester.enterText(pesos.at(0), '500');
+    await tester.enterText(pesos.at(1), '300');
+    await tester.tap(find.bySemanticsLabel('Incluir V-3'));
+    await tester.pumpAndSettle();
+    expect(find.text('USD 625,00'), findsOneWidget); // vista previa del reparto
+    expect(find.text('2 de 3 · 800 kg · USD 1.000,00'), findsOneWidget);
+
+    await tester.tap(find.text('Vender 2 animales'));
+    await tester.pumpAndSettle();
+    expect(enviado!['guiaId'], 'g1');
+    expect(enviado!['precioTotalUsd'], 1000);
+    expect(enviado!['animales'], [
+      {'animalId': 'a1', 'pesoKg': 500},
+      {'animalId': 'a2', 'pesoKg': 300},
+    ]);
+    expect(resultado, isTrue);
+  });
+
   testWidgets('la venta se enlaza con una guía vigente del animal', (tester) async {
     Map<String, dynamic>? enviado;
     final api = ApiClient(

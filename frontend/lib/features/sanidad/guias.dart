@@ -17,6 +17,7 @@ import '../finanzas/factura.dart';
 import '../lotes/modelos.dart';
 import '../offline/barra_sincronizacion.dart';
 import '../produccion/modelos.dart';
+import '../produccion/venta_varios_page.dart';
 
 // ---------------------------------------------------------------------------
 // Modelos (espejo de GuiasDtos)
@@ -122,6 +123,7 @@ class Guia {
     this.motivoAnulacion,
     this.animales = const [],
     this.lotes = const [],
+    this.establecimientoId = '',
   });
 
   factory Guia.desdeJson(Map<String, dynamic> j) => Guia(
@@ -150,9 +152,11 @@ class Guia {
           for (final a in j['animales'] as List<dynamic>? ?? const []) AnimalGuia.desdeJson(a as Map<String, dynamic>),
         ],
         lotes: [for (final l in j['lotes'] as List<dynamic>? ?? const []) LoteGuia.desdeJson(l as Map<String, dynamic>)],
+        establecimientoId: j['establecimientoId'] as String? ?? '',
       );
 
   final String id;
+  final String establecimientoId;
   final String numero;
   final MotivoGuia motivo;
   final DateTime emitida;
@@ -984,7 +988,7 @@ class _GuiaPageState extends State<GuiaPage> {
                           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                             _datos(g, puedeEscribir),
                             const SizedBox(height: AgroEspacio.m),
-                            _amparo(g),
+                            _amparo(g, puedeEscribir),
                           ]),
                         ),
                       ),
@@ -1045,15 +1049,33 @@ class _GuiaPageState extends State<GuiaPage> {
     );
   }
 
-  Widget _amparo(Guia g) {
+  Future<void> _venderVarios(Guia g, List<AnimalRef> porVender) async {
+    final ok = await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => VentaVariosPage(api: _api, establecimientoId: g.establecimientoId, animales: porVender, guia: g),
+    ));
+    if (ok == true && mounted) _cargar();
+  }
+
+  Widget _amparo(Guia g, bool puedeEscribir) {
     final t = Theme.of(context).textTheme;
     final esquema = Theme.of(context).colorScheme;
+    final porVender = [for (final a in g.animales) if (!a.vendido) a.animal];
+    final puedeVender = puedeEscribir && g.estado == EstadoGuia.vigente && g.motivo != MotivoGuia.traslado;
     return PanelVidrio(
       padding: const EdgeInsets.all(AgroEspacio.m),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('Qué ampara', style: t.titleMedium),
         Text('${formatearEntero(g.cabezas)} cabezas · ${formatearEntero(g.vendidos)} vendidas con esta guía',
             style: t.bodySmall?.copyWith(color: esquema.onSurfaceVariant)),
+        if (puedeVender && porVender.length > 1) ...[
+          const SizedBox(height: AgroEspacio.s),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
+            onPressed: () => _venderVarios(g, porVender),
+            icon: const Icon(Icons.sell_outlined),
+            label: Text('Vender los ${porVender.length} que faltan'),
+          ),
+        ],
         const SizedBox(height: AgroEspacio.s),
         for (final a in g.animales)
           ListTile(
