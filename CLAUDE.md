@@ -82,7 +82,7 @@ Las fases 1–3 están hechas. La fase 5 se parte en dos: el registro interno de
 
 1. **5a — Gastos, compras, ventas y balance** (`finanzas`): proveedores, comprobantes de compra con líneas por categoría (medicamentos, veterinario, alimento, mano de obra…), USD/VES con tasa BCV, listado de ventas de animales y balance mensual. Sin emisión fiscal.
 2. **4 — Sanidad**: tratamientos y vacunas aplicados por animal (dosis, retiro), enlazados con la compra del medicamento; guías SIGMAV.
-3. **Pendientes de la fase 2** (gestión de usuarios, manejo por lote) y **resto de la fase 4** (potreros, agua, pastoreo, activos) — hechos (dic 2026).
+3. **Pendientes de la fase 2** (gestión de usuarios, manejo por lote) y **resto de la fase 4** (potreros, agua, pastoreo, activos, guías SIGMAV) — hechos (dic 2026).
 4. **5b — Emisión SENIAT** (`EmisorFiscal`): cuando se elija el proveedor de imprenta digital o la máquina fiscal.
 
 **Pedidos del usuario (dic 2026), pendientes de ubicar en el orden:**
@@ -92,6 +92,14 @@ Las fases 1–3 están hechas. La fase 5 se parte en dos: el registro interno de
 - **Peso estimado con la cámara del teléfono**: es visión por computadora (servicio de IA, fase 6). Paso intermedio barato: estimación por perímetro torácico (cinta bovinométrica).
 
 **Orden confirmado (dic 2026)** para los pedidos de arriba: 1) sanidad + ficha completa ✅, 2) foto y QR ✅, 3) costo y ganancia por animal ✅, 4) peso con la cámara ✅ (se descartó la cinta: el usuario quiere la foto).
+
+### Guías de movilización (SIGMAV) — hecho (`sanidad`)
+- **Migración V13**: `guia_movilizacion` (id de la app, `numero` SIGMAV único por cliente entre las no anuladas, `motivo` VENTA/BENEFICIO/FERIA/TRASLADO/OTRO, `emitida`/`vence`, destino con RIF y ubicación, transportista y placa, `certificados` jsonb `[{tipo: BRUCELOSIS|TUBERCULOSIS|OTRO, numero, fecha}]`, `documento_id` → `archivo` con propósito `GUIA`) y `guia_movilizacion_item` (un animal con cantidad 1 o parte de un lote). RLS; la guía se anula, nunca se borra; las líneas son inmutables.
+- **Sin integración con el INSAI todavía**: la guía se tramita en SIGMAV y se registra con su número. Cuando haya API, el puerto `IntegracionInsai` entra en `GuiaService.crear`.
+- **Venta enlazada**: el evento VENTA (animal o lote) acepta `datos.guiaId`. `produccion.GuiasDeVenta` (SQL, para no crear un ciclo con `sanidad`) valida: guía de la misma finca, no anulada (409), no de TRASLADO (400), que ampare al animal o lote (400), vigente el día de la venta (antes de emitida 400; vencida 409) y, en lotes, que lo vendido con la guía no pase lo amparado (409). Copia el número a `datos.guiaMovilizacion`, que es lo que muestran el historial y las ventas de finanzas. El número a mano sin guía registrada se sigue aceptando.
+- **Al leer**: lo vendido con cada guía (ventas no anuladas con ese `guiaId`) y el estado: ANULADA, USADA (todo vendido), VENCIDA o VIGENTE. No se anula una guía con ventas vigentes (409). El alta valida animales activos de la finca y lotes activos con cantidad ≤ la actual; es idempotente por `id` (offline con `enviarConCola`).
+- Flutter: `features/sanidad/guias.dart` (Sanidad → Guías de movilización; alta, ficha con documento y anulación; `elegirGuiaVenta` + `CampoGuiaVenta` en las ventas de animal y lote). Sin señal, la guía nueva vuelve igual con su id para que la venta, que va detrás en la cola, la use. El visor de foto/PDF es `VisorDocumentoPage` (`finanzas/factura.dart`).
+- Pendiente: venta de varios animales de una guía de una vez; traslado entre fincas propias (mover el animal); que la venta exija guía (hoy es opcional).
 
 ### Activos y alquileres — hecho (`activos`)
 - **Migración V11**: `activo` (tipo, marca/modelo/serial, `valor_usd`, `medidor` HORAS/KM/NINGUNO con `lectura_inicial`, plan de servicio `servicio_cada` en horas/km y/o `servicio_cada_dias`), `registro_activo` (bitácora: USO, COMBUSTIBLE con `litros`, MANTENIMIENTO, FALLA, REPARACION; id generado por la app), `alquiler` y `movimiento_alquiler` (CARGO/PAGO). RLS en las cuatro; sin `DELETE` (baja con `activo`, el resto con `anulado`).
@@ -271,6 +279,8 @@ Tokens y tema: `frontend/lib/ui/tema.dart`. Antes de crear un color o un radio n
 | GET/POST | `/api/establecimientos/{id}/alquileres` | ADMIN, GERENTE — saldos por cobrar/pagar |
 | GET | `/api/alquileres/{id}` · PUT `/api/alquileres/{id}/fin` · POST `/api/alquileres/{id}/anular` | ADMIN, GERENTE |
 | POST | `/api/alquileres/{id}/movimientos` · `/api/alquileres/movimientos/{id}/anular` | ADMIN, GERENTE — cargo o pago |
+| GET/POST | `/api/establecimientos/{id}/guias[?incluirAnuladas=&animalId=&loteId=]` | lectura según acceso; alta: escritura (idempotente por `id`) |
+| GET | `/api/guias/{id}` · POST `/api/guias/{id}/anular` · POST `/api/guias/{id}/documento` (multipart `archivo`) | lectura / escritura |
 | GET | `/api/establecimientos/{id}/indicadores/peso?periodo=SEMANA\|MES\|ANIO[&rodeoId=][&categoria=VACA…]` | índices de pesaje por periodo |
 
 ### Índices de pesaje
@@ -292,7 +302,6 @@ Tokens y tema: `frontend/lib/ui/tema.dart`. Antes de crear un color o un radio n
 - **Flutter**: detalle del establecimiento (resumen del hato con filtros por categoría, búsqueda), ficha del animal (indicadores: peso, GDP, reproducción; historial con anulación), alta de animal (con creación de rodeo) y registro de eventos por tipo. Las listas largas usan `FilaTranslucida` (sin blur) en vez de `PanelVidrio`.
 
 ### Pendiente / siguiente
-- **Venta → guía SIGMAV**: hoy la guía es un texto libre en `datos.guiaMovilizacion`; enlazar con `sanidad.GuiaMovilizacion` cuando exista ese módulo.
 - Paginación del listado de animales cuando un establecimiento supere unos miles de cabezas.
 
 ## Cómo correr
