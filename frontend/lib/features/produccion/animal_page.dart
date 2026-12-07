@@ -61,16 +61,36 @@ class _AnimalPageState extends State<AnimalPage> {
     if (seEnvio) _cargar();
   }
 
+  /// Ficha armada con el alta en cola (sin señal), no con la del servidor.
+  bool _local = false;
+
+  Pendiente? get _altaEnCola => _offline.cola
+      .where((p) => !p.rechazado && p.ruta.endsWith('/animales') && p.cuerpo['id'] == widget.animalId)
+      .firstOrNull;
+
   Future<void> _cargar() async {
     try {
       final j = await _api.leer('/api/animales/${widget.animalId}') as Map<String, dynamic>;
       if (mounted) {
         setState(() {
           _detalle = AnimalDetalle.desdeJson(j);
+          _local = false;
           _error = null;
         });
       }
     } on ApiException catch (e) {
+      // Dado de alta sin señal y todavía en cola: ficha local con los datos del alta.
+      final alta = _altaEnCola;
+      if (alta != null) {
+        if (mounted) {
+          setState(() {
+            _detalle = AnimalDetalle.local(alta.cuerpo, establecimientoId: widget.establecimiento.id);
+            _local = true;
+            _error = null;
+          });
+        }
+        return;
+      }
       if (mounted) setState(() => _error = e.mensaje);
     }
   }
@@ -185,13 +205,13 @@ class _AnimalPageState extends State<AnimalPage> {
       titulo: d?.animal.titulo ?? 'Animal',
       subtitulo: d == null ? null : [d.animal.categoria, d.animal.raza?.nombre].whereType<String>().join(' · '),
       acciones: [
-        if (d?.qrUrl != null)
+        if (d?.qrUrl != null && !_local)
           IconButton(
             tooltip: 'QR del arete',
             icon: const Icon(Icons.qr_code_2_rounded),
             onPressed: () => mostrarQrAnimal(context, detalle: d!, finca: widget.establecimiento.nombre),
           ),
-        if (d != null && activo && puedeEscribir)
+        if (d != null && activo && puedeEscribir && !_local)
           IconButton(
             tooltip: 'Trasladar a otra finca',
             icon: const Icon(Icons.local_shipping_outlined),
@@ -228,16 +248,20 @@ class _AnimalPageState extends State<AnimalPage> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
+                              if (_local) ...[
+                                const AvisoFichaLocal(),
+                                const SizedBox(height: AgroEspacio.m),
+                              ],
                               CabeceraFoto(
                                 api: _api,
                                 animal: d.animal,
-                                alCambiar: puedeEscribir && activo ? _cambiarFoto : null,
+                                alCambiar: puedeEscribir && activo && !_local ? _cambiarFoto : null,
                               ),
                               const SizedBox(height: AgroEspacio.m),
                               _Ficha(detalle: d, alAbrir: _abrirOtro),
                               const SizedBox(height: AgroEspacio.m),
                               _Indicadores(detalle: d),
-                              if (puedeEscribir && activo && d.animal.esBovino)
+                              if (puedeEscribir && activo && d.animal.esBovino && !_local)
                                 Align(
                                   alignment: Alignment.centerLeft,
                                   child: TextButton.icon(
@@ -252,7 +276,7 @@ class _AnimalPageState extends State<AnimalPage> {
                                 alAplicar: puedeEscribir && activo ? _aplicarMedicamento : null,
                                 alRevisar: puedeEscribir && activo ? () => _registrarEvento(TipoEvento.revision) : null,
                               ),
-                              if (widget.sesion.perfil!.rol.gestionaEstablecimientos) ...[
+                              if (widget.sesion.perfil!.rol.gestionaEstablecimientos && !_local) ...[
                                 const SizedBox(height: AgroEspacio.m),
                                 // La clave cambia con cada evento (un pesaje cambia el valor): se recalcula.
                                 PanelEconomia(
@@ -292,6 +316,30 @@ class _AnimalPageState extends State<AnimalPage> {
 
   bool _anulable(Evento e) =>
       !e.anulado && e.tipo != TipoEvento.anulacion && e.tipo != TipoEvento.nacimiento && e.tipo != TipoEvento.ingreso;
+}
+
+/// Aviso de la ficha armada sin señal con el alta en cola.
+class AvisoFichaLocal extends StatelessWidget {
+  const AvisoFichaLocal({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final esquema = Theme.of(context).colorScheme;
+    return PanelVidrio(
+      padding: const EdgeInsets.all(AgroEspacio.m),
+      child: Row(children: [
+        Icon(Icons.cloud_upload_outlined, color: esquema.onSurfaceVariant),
+        const SizedBox(width: AgroEspacio.m),
+        Expanded(
+          child: Text(
+            'Ficha sin enviar: el alta está en el teléfono. Lo que registres queda en cola detrás del alta '
+            'y se envía con ella.',
+            style: Theme.of(context).textTheme.bodyMedium,
+          ),
+        ),
+      ]),
+    );
+  }
 }
 
 class _Ficha extends StatelessWidget {

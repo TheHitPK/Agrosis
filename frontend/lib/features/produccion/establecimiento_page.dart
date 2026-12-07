@@ -342,7 +342,11 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
                     sliver: SliverList.separated(
                       itemCount: pendientes.length,
                       separatorBuilder: (_, _) => const SizedBox(height: AgroEspacio.s),
-                      itemBuilder: (_, i) => _FilaPendiente(pendientes[i]),
+                      itemBuilder: (_, i) => _FilaPendiente(
+                        pendientes[i],
+                        // Sin enviar se abre la ficha local (armada con el alta) para seguir registrando.
+                        alTocar: pendientes[i].rechazado ? null : () => _abrir(pendientes[i].cuerpo['id'] as String),
+                      ),
                     ),
                   ),
                 if (visibles.isEmpty && todos.isNotEmpty)
@@ -457,9 +461,10 @@ class _Resumen extends StatelessWidget {
 
 /// Alta hecha sin señal: está en el teléfono hasta que se envíe.
 class _FilaPendiente extends StatelessWidget {
-  const _FilaPendiente(this.p);
+  const _FilaPendiente(this.p, {this.alTocar});
 
   final Pendiente p;
+  final VoidCallback? alTocar;
 
   @override
   Widget build(BuildContext context) {
@@ -468,6 +473,7 @@ class _FilaPendiente extends StatelessWidget {
     final c = p.cuerpo;
     final nombre = c['nombre'] as String?;
     return FilaTranslucida(
+      alTocar: alTocar,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: AgroEspacio.m, vertical: 12),
         child: Row(children: [

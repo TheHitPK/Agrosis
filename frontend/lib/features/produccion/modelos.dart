@@ -311,6 +311,33 @@ class AnimalDetalle {
     this.qrUrl,
   });
 
+  /// Ficha armada con el alta que todavía está en la cola (sin señal): datos
+  /// del alta, sin historial (lo pendiente se muestra aparte). La reemplaza la
+  /// del servidor cuando el alta se envía.
+  factory AnimalDetalle.local(Map<String, dynamic> alta, {required String establecimientoId}) {
+    final peso = alta['pesoKg'] as num?;
+    return AnimalDetalle.desdeJson({
+      'animal': {
+        'id': alta['id'],
+        'identificacion': alta['identificacion'],
+        'nombre': alta['nombre'],
+        'sexo': alta['sexo'],
+        'estado': 'ACTIVO',
+        'pesoActualKg': peso,
+        'fechaUltimoPeso': peso == null ? null : alta['fechaIngreso'] ?? alta['fechaNacimiento'],
+        'establecimientoId': establecimientoId,
+        'especieId': 1,
+      },
+      'origen': alta['origen'],
+      'fechaNacimiento': alta['fechaNacimiento'],
+      'salud': {'proximasDosis': <dynamic>[]},
+      'crias': <dynamic>[],
+      'numeroPartos': alta['partosPrevios'] ?? 0,
+      'destetado': alta['origen'] != 'NACIMIENTO',
+      'eventos': <dynamic>[],
+    });
+  }
+
   factory AnimalDetalle.desdeJson(Map<String, dynamic> j) => AnimalDetalle(
         animal: Animal.desdeJson(j['animal'] as Map<String, dynamic>),
         qrUrl: j['qrUrl'] as String?,
