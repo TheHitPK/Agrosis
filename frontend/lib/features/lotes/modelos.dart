@@ -44,7 +44,8 @@ enum TipoEventoLote {
   venta('VENTA', 'Venta', Icons.sell_outlined),
   descarte('DESCARTE', 'Descarte', Icons.remove_circle_outline),
   observacion('OBSERVACION', 'Observación', Icons.notes_rounded),
-  anulacion('ANULACION', 'Anulación', Icons.undo_rounded, usuario: false);
+  anulacion('ANULACION', 'Anulación', Icons.undo_rounded, usuario: false),
+  traslado('TRASLADO', 'Traslado a otra finca', Icons.local_shipping_outlined, usuario: false);
 
   const TipoEventoLote(this.codigo, this.etiqueta, this.icono, {this.usuario = true});
   final String codigo;
@@ -178,6 +179,7 @@ class EventoLote {
         TipoEventoLote.pesada => 'Promedio ${formatearKg(kg ?? 0)}',
         TipoEventoLote.alimento => '${formatearNumero(kg ?? 0)} kg',
         TipoEventoLote.vacunacion || TipoEventoLote.tratamiento => datos['producto']?.toString() ?? '',
+        TipoEventoLote.traslado => 'De ${datos['fincaOrigen'] ?? '?'} a ${datos['fincaDestino'] ?? '?'}',
         _ => '',
       },
       if (tipo == TipoEventoLote.ingreso && kg != null) 'promedio ${formatearKg(kg!)}',
@@ -190,6 +192,8 @@ class EventoLote {
       if (tipo == TipoEventoLote.descarte && datos['motivo'] != null) datos['motivo'].toString(),
       if (tipo == TipoEventoLote.alimento && datos['alimento'] != null) datos['alimento'].toString(),
       if (tipo == TipoEventoLote.produccionHuevos && datos['rotos'] != null) '${datos['rotos']} rotos',
+      if (tipo == TipoEventoLote.traslado && datos['ubicacion'] != null) datos['ubicacion'].toString(),
+      if (tipo == TipoEventoLote.traslado && datos['guiaMovilizacion'] != null) 'guía ${datos['guiaMovilizacion']}',
       if (tipo == TipoEventoLote.anulacion && datos['motivo'] != null) datos['motivo'].toString(),
     ];
     return partes.where((p) => p.isNotEmpty).join(' · ');

@@ -15,6 +15,7 @@ import '../produccion/modelos.dart' show instanteIso;
 import '../sanidad/guias.dart';
 import '../sanidad/modelos.dart' show Producto;
 import 'modelos.dart';
+import 'traslado_lote_page.dart';
 
 /// Ficha de un lote: existencias, indicadores e historial.
 class LotePage extends StatefulWidget {
@@ -89,6 +90,17 @@ class _LotePageState extends State<LotePage> {
     });
   }
 
+  Future<void> _trasladar(Lote l) async {
+    final ok = await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => TrasladoLotePage(api: widget.sesion.api, lote: l),
+    ));
+    if (ok != true || !mounted) return;
+    // Ya no es de esta finca: se vuelve a la lista, que se recarga.
+    final mensajero = ScaffoldMessenger.of(context);
+    Navigator.of(context).pop();
+    mensajero.showSnackBar(SnackBar(content: Text('${l.codigo} trasladado')));
+  }
+
   Future<void> _anular(LoteDetalle d, EventoLote e) async {
     final motivo = TextEditingController();
     final ok = await showDialog<bool>(
@@ -148,6 +160,14 @@ class _LotePageState extends State<LotePage> {
         return PantallaHierbas(
           titulo: d?.lote.codigo ?? 'Lote',
           subtitulo: d?.lote.detalle,
+          acciones: [
+            if (d != null && d.lote.activo && puedeEscribir)
+              IconButton(
+                tooltip: 'Trasladar a otra finca',
+                icon: const Icon(Icons.local_shipping_outlined),
+                onPressed: () => _trasladar(d.lote),
+              ),
+          ],
           // Cerrado el lote, todavía se venden los huevos que quedaron.
           botonFlotante: d != null && (d.lote.activo || d.indicadores.huevosEnExistencia > 0) && puedeEscribir
               ? FloatingActionButton.extended(
