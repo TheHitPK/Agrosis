@@ -110,6 +110,50 @@ void main() {
     expect(find.textContaining('En Potrero 2'), findsOneWidget);
   });
 
+  testWidgets('un lote de cerdos se mueve a un potrero igual que un rodeo', (tester) async {
+    Map<String, dynamic>? enviado;
+    final panel = _panel(movido: false)
+      ..['lotes'] = [
+        {'id': 'l1', 'codigo': 'C-1', 'especie': 'Porcino', 'cabezas': 20, 'ua': 2.0, 'potreroId': null,
+          'registroId': null, 'desde': null},
+      ];
+    final api = ApiClient(
+      baseUrl: 'http://api',
+      cliente: MockClient((r) async {
+        if (r.method == 'GET' && r.url.path == '/api/establecimientos/f1/pastoreo') return _json(panel);
+        if (r.method == 'POST' && r.url.path == '/api/establecimientos/f1/pastoreo/movimientos') {
+          enviado = jsonDecode(r.body) as Map<String, dynamic>;
+          return _json(panel, 201);
+        }
+        return http.Response('no', 404);
+      }),
+    );
+    final sesion = Sesion(api, local: AlmacenMemoria())
+      ..perfil = const Perfil(
+        usuarioId: 'u1', nombre: 'Titular', email: 'yo@x.ve', rol: Rol.operador, clienteId: 'c1', clienteNombre: 'Hato',
+      );
+
+    await tester.binding.setSurfaceSize(const Size(500, 2400));
+    await tester.pumpWidget(MaterialApp(
+      home: PotrerosPage(sesion: sesion, establecimiento: const Establecimiento(id: 'f1', nombre: 'La Esperanza')),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Lotes'), findsOneWidget);
+    expect(find.text('Lote C-1'), findsOneWidget);
+    expect(find.textContaining('20 animales · Porcino · Sin potrero'), findsOneWidget);
+
+    await tester.tap(find.text('Mover').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Mover rodeo o lote'), findsOneWidget);
+    await tester.tap(find.textContaining('Potrero 2 · listo'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Mover'));
+    await tester.pumpAndSettle();
+    expect(enviado!['loteId'], 'l1');
+    expect(enviado!.containsKey('rodeoId'), isFalse);
+    expect(enviado!['potreroId'], 'p2');
+  });
+
   testWidgets('avisa los potreros superpuestos y muestra el historial del agua', (tester) async {
     Map<String, dynamic>? cambio;
     final panel = _panel(movido: false);

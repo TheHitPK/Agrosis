@@ -8,7 +8,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
-/** Estadía de un rodeo en un potrero. Salida null = sigue ahí. */
+/** Estadía de un rodeo o de un lote en un potrero. Salida null = sigue ahí. */
 @Entity
 @Table(name = "registro_pastoreo")
 public class RegistroPastoreo {
@@ -25,8 +25,12 @@ public class RegistroPastoreo {
     @Column(name = "potrero_id", nullable = false, updatable = false)
     private UUID potreroId;
 
-    @Column(name = "rodeo_id", nullable = false, updatable = false)
+    /** Rodeo o lote: uno de los dos. */
+    @Column(name = "rodeo_id", updatable = false)
     private UUID rodeoId;
+
+    @Column(name = "lote_id", updatable = false)
+    private UUID loteId;
 
     @Column(nullable = false, updatable = false)
     private Instant entrada;
@@ -55,12 +59,13 @@ public class RegistroPastoreo {
     }
 
     public RegistroPastoreo(UUID id, UUID clienteId, UUID establecimientoId, UUID potreroId, UUID rodeoId,
-                            Instant entrada, int cabezas, String observacion, UUID usuarioId) {
+                            UUID loteId, Instant entrada, int cabezas, String observacion, UUID usuarioId) {
         this.id = id;
         this.clienteId = clienteId;
         this.establecimientoId = establecimientoId;
         this.potreroId = potreroId;
         this.rodeoId = rodeoId;
+        this.loteId = loteId;
         this.entrada = entrada;
         this.cabezas = cabezas;
         this.observacion = observacion;
@@ -85,6 +90,9 @@ public class RegistroPastoreo {
     public UUID getEstablecimientoId() { return establecimientoId; }
     public UUID getPotreroId() { return potreroId; }
     public UUID getRodeoId() { return rodeoId; }
+    public UUID getLoteId() { return loteId; }
+    /** El rodeo o el lote que pastorea. */
+    public UUID getGrupoId() { return rodeoId != null ? rodeoId : loteId; }
     public Instant getEntrada() { return entrada; }
     public Instant getSalida() { return salida; }
     public int getCabezas() { return cabezas; }

@@ -60,7 +60,9 @@ public final class RecursosDtos {
      */
     public record MovimientoRequest(
             @NotNull UUID id,
-            @NotNull UUID rodeoId,
+            /** El rodeo o el lote que se mueve: uno de los dos. */
+            UUID rodeoId,
+            UUID loteId,
             UUID potreroId,
             /** Por defecto, ahora. */
             Instant fecha,
@@ -74,7 +76,9 @@ public final class RecursosDtos {
 
     public enum EstadoPotrero { OCUPADO, DESCANSO, LISTO, SIN_USO, BAJA }
 
-    public record Ocupante(UUID registroId, UUID rodeoId, String rodeo, Instant desde, int cabezas, BigDecimal ua) {
+    /** Quién está en el potrero: un rodeo o un lote ({@code rodeo} es el nombre para mostrar de cualquiera). */
+    public record Ocupante(UUID registroId, UUID rodeoId, UUID loteId, String rodeo, Instant desde, int cabezas,
+                           BigDecimal ua) {
     }
 
     public record PotreroEstado(
@@ -98,6 +102,11 @@ public final class RecursosDtos {
                                  UUID registroId, Instant desde) {
     }
 
+    /** Lote activo de la finca y el potrero donde está (null = en galpón o corral). */
+    public record LoteUbicacion(UUID id, String codigo, String especie, int cabezas, BigDecimal ua, UUID potreroId,
+                                UUID registroId, Instant desde) {
+    }
+
     public record FuenteAguaDto(UUID id, String nombre, FuenteAgua.Tipo tipo, UUID potreroId, Double latitud,
                                 Double longitud, Integer capacidadLitros, FuenteAgua.Estado estado,
                                 Instant estadoDesde, String observacion) {
@@ -107,10 +116,12 @@ public final class RecursosDtos {
     public record PanelPastoreo(
             Double centroLat, Double centroLng,
             BigDecimal superficieTotalHa, int ocupados, int listos, int enDescanso,
-            List<PotreroEstado> potreros, List<RodeoUbicacion> rodeos, List<FuenteAguaDto> fuentes) {
+            List<PotreroEstado> potreros, List<RodeoUbicacion> rodeos, List<LoteUbicacion> lotes,
+            List<FuenteAguaDto> fuentes) {
     }
 
-    public record RegistroDto(UUID id, UUID rodeoId, String rodeo, Instant entrada, Instant salida, int dias,
+    /** {@code rodeo} = nombre del rodeo o "Lote <código>". */
+    public record RegistroDto(UUID id, UUID rodeoId, UUID loteId, String rodeo, Instant entrada, Instant salida, int dias,
                               int cabezas, String observacion, boolean anulado, String motivoAnulacion) {
     }
 

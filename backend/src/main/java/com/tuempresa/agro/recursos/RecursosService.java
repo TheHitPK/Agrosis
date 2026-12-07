@@ -43,6 +43,7 @@ import com.tuempresa.agro.recursos.RecursosDtos.EstadoPotrero;
 import com.tuempresa.agro.recursos.RecursosDtos.FuenteAguaDto;
 import com.tuempresa.agro.recursos.RecursosDtos.FuenteAguaRequest;
 import com.tuempresa.agro.recursos.RecursosDtos.HistorialFuente;
+import com.tuempresa.agro.recursos.RecursosDtos.LoteUbicacion;
 import com.tuempresa.agro.recursos.RecursosDtos.MovimientoRequest;
 import com.tuempresa.agro.recursos.RecursosDtos.Ocupante;
 import com.tuempresa.agro.recursos.RecursosDtos.PanelPastoreo;
@@ -105,11 +106,19 @@ public class RecursosService {
         acceso.verificarLectura(p.getEstablecimientoId());
         Contexto ctx = contexto(u.clienteId(), p.getEstablecimientoId());
         LocalDate hoy = LocalDate.now(ZONA);
-        Map<UUID, String> nombres = ctx.rodeos.values().stream()
-                .collect(Collectors.toMap(Rodeo::getId, Rodeo::getNombre));
+        Map<UUID, String> nombres = new HashMap<>();
+        ctx.rodeos.values().forEach(rd -> nombres.put(rd.getId(), rd.getNombre()));
         List<RegistroPastoreo> historial = registros.findByClienteIdAndPotreroIdOrderByEntradaDesc(u.clienteId(), potreroId);
-        List<RegistroDto> dtos = historial.stream().map(r -> new RegistroDto(r.getId(), r.getRodeoId(),
-                nombres.getOrDefault(r.getRodeoId(), "Rodeo"), r.getEntrada(), r.getSalida(),
+        // Lotes que pasaron por aquí, aunque ya estén cerrados o en otra finca.
+        List<UUID> lotesIds = historial.stream().map(RegistroPastoreo::getLoteId).filter(Objects::nonNull).distinct().toList();
+        if (!lotesIds.isEmpty()) {
+            jdbc.sql("SELECT id, codigo FROM lote WHERE cliente_id = :cliente AND id IN (:ids)")
+                    .param("cliente", u.clienteId()).param("ids", lotesIds)
+                    .query((rs, i) -> nombres.put(rs.getObject("id", UUID.class), "Lote " + rs.getString("codigo")))
+                    .list();
+        }
+        List<RegistroDto> dtos = historial.stream().map(r -> new RegistroDto(r.getId(), r.getRodeoId(), r.getLoteId(),
+                nombres.getOrDefault(r.getGrupoId(), r.getLoteId() != null ? "Lote" : "Rodeo"), r.getEntrada(), r.getSalida(),
                 dias(r.getEntrada(), r.getSalida() != null ? fecha(r.getSalida()) : hoy), r.getCabezas(),
                 r.getObservacion(), r.isAnulado(), r.getMotivoAnulacion())).toList();
         List<FuenteAguaDto> agua = fuentes.findByClienteIdAndEstablecimientoIdOrderByNombre(u.clienteId(),
@@ -306,9 +315,30 @@ public class RecursosService {
         if (registros.findByIdAndClienteId(r.id(), cliente).isPresent()) {
             return armarPanel(cliente, establecimientoId);
         }
-        Rodeo rodeo = rodeos.findByIdAndClienteId(r.rodeoId(), cliente)
-                .filter(x -> x.getEstablecimientoId().equals(establecimientoId))
-                .orElseThrow(() -> noEncontrado("Rodeo"));
+        if ((r.rodeoId() == null) == (r.loteId() == null)) {
+            throw invalido("Indica el rodeo o el lote que se mueve (uno de los dos)");
+        }
+        UUID grupo;
+        String nombre;
+        if (r.rodeoId() != null) {
+            Rodeo rodeo = rodeos.findByIdAndClienteId(r.rodeoId(), cliente)
+                    .filter(x -> x.getEstablecimientoId().equals(establecimientoId))
+                    .orElseThrow(() -> noEncontrado("Rodeo"));
+            grupo = rodeo.getId();
+            nombre = "El rodeo " + rodeo.getNombre();
+        } else {
+            LoteInfo lote = jdbc.sql("""
+                    SELECT id, codigo, estado, establecimiento_id FROM lote WHERE id = :id AND cliente_id = :cliente""")
+                    .param("id", r.loteId()).param("cliente", cliente)
+                    .query((rs, i) -> rs.getObject("establecimiento_id", UUID.class).equals(establecimientoId)
+                            ? new LoteInfo(rs.getString("codigo"), rs.getString("estado")) : null)
+                    .optional().orElseThrow(() -> noEncontrado("Lote"));
+            if (!"ACTIVO".equals(lote.estado())) {
+                throw conflicto("El lote " + lote.codigo() + " está cerrado");
+            }
+            grupo = r.loteId();
+            nombre = "El lote " + lote.codigo();
+        }
         Instant fecha = r.fecha() != null ? r.fecha() : Instant.now();
         if (fecha.isAfter(Instant.now().plus(TOLERANCIA_FUTURO))) {
             throw invalido("La fecha no puede ser futura");
@@ -322,23 +352,25 @@ public class RecursosService {
                 throw conflicto("El potrero " + destino.getNombre() + " está dado de baja");
             }
         }
-        Instant ultimo = registros.ultimoMovimiento(cliente, rodeo.getId());
+        Instant ultimo = registros.ultimoMovimiento(cliente, grupo);
         if (ultimo != null && fecha.isBefore(ultimo)) {
-            throw conflicto("El rodeo " + rodeo.getNombre() + " ya tiene un movimiento posterior ("
-                    + fecha(ultimo) + "); anúlalo primero");
+            throw conflicto(nombre + " ya tiene un movimiento posterior (" + fecha(ultimo) + "); anúlalo primero");
         }
-        Optional<RegistroPastoreo> abierto = registros.abiertoDelRodeo(cliente, rodeo.getId());
+        // Un lote trasladado puede haber dejado abierta su estadía en la finca de origen: se cierra aquí.
+        Optional<RegistroPastoreo> abierto = registros.abiertoDelGrupo(cliente, grupo);
         if (abierto.isPresent()) {
             if (destino != null && abierto.get().getPotreroId().equals(destino.getId())) {
-                throw conflicto("El rodeo " + rodeo.getNombre() + " ya está en " + destino.getNombre());
+                throw conflicto(nombre + " ya está en " + destino.getNombre());
             }
             abierto.get().cerrar(fecha);
-            em.flush(); // antes del INSERT: un rodeo tiene una sola estadía abierta (índice único)
+            em.flush(); // antes del INSERT: una sola estadía abierta por rodeo o lote (índice único)
         }
         if (destino != null) {
-            int cabezas = contarAnimales(cliente, establecimientoId).getOrDefault(rodeo.getId(), Carga.VACIA).cabezas;
-            em.persist(new RegistroPastoreo(r.id(), cliente, establecimientoId, destino.getId(), rodeo.getId(), fecha,
-                    cabezas, vacioANull(r.observacion()), u.id()));
+            Map<UUID, Carga> cargas = contarAnimales(cliente, establecimientoId);
+            cargas.putAll(contarLotes(cliente, establecimientoId).cargas());
+            int cabezas = cargas.getOrDefault(grupo, Carga.VACIA).cabezas;
+            em.persist(new RegistroPastoreo(r.id(), cliente, establecimientoId, destino.getId(), r.rodeoId(),
+                    r.loteId(), fecha, cabezas, vacioANull(r.observacion()), u.id()));
         }
         return armarPanel(cliente, establecimientoId);
     }
@@ -359,7 +391,7 @@ public class RecursosService {
             }
             reg.anular(vacioANull(motivo));
             em.flush(); // antes de reabrir la anterior (índice único de estadía abierta)
-            registros.cerradosEn(u.clienteId(), reg.getRodeoId(), reg.getEntrada()).forEach(RegistroPastoreo::reabrir);
+            registros.cerradosEn(u.clienteId(), reg.getGrupoId(), reg.getEntrada()).forEach(RegistroPastoreo::reabrir);
         }
         return armarPanel(u.clienteId(), reg.getEstablecimientoId());
     }
@@ -367,12 +399,31 @@ public class RecursosService {
     // ------------------------------------------------------------------ armado
 
     /** Datos compartidos para calcular el estado de los potreros de una finca. */
-    private record Contexto(Map<UUID, Rodeo> rodeos, Map<UUID, Carga> cargas, List<RegistroPastoreo> abiertos,
-                            Map<UUID, Instant> ultimaSalida) {
+    private record Contexto(Map<UUID, Rodeo> rodeos, Map<UUID, LoteActivo> lotes, Map<UUID, Carga> cargas,
+                            List<RegistroPastoreo> abiertos, Map<UUID, Instant> ultimaSalida) {
+
+        /** Nombre para mostrar del rodeo o lote de una estadía. */
+        String nombre(RegistroPastoreo r) {
+            if (r.getLoteId() != null) {
+                LoteActivo l = lotes.get(r.getLoteId());
+                return l == null ? "Lote" : "Lote " + l.codigo();
+            }
+            Rodeo rd = rodeos.get(r.getRodeoId());
+            return rd == null ? "Rodeo" : rd.getNombre();
+        }
     }
 
     private record Carga(int cabezas, BigDecimal ua) {
         static final Carga VACIA = new Carga(0, BigDecimal.ZERO);
+    }
+
+    private record LoteInfo(String codigo, String estado) {
+    }
+
+    private record LoteActivo(UUID id, String codigo, String especie) {
+    }
+
+    private record Lotes(Map<UUID, LoteActivo> lotes, Map<UUID, Carga> cargas) {
     }
 
     private Contexto contexto(UUID cliente, UUID est) {
@@ -382,7 +433,38 @@ public class RecursosService {
         for (Object[] fila : registros.ultimasSalidas(cliente, est)) {
             salidas.put((UUID) fila[0], (Instant) fila[1]);
         }
-        return new Contexto(rds, contarAnimales(cliente, est), registros.abiertos(cliente, est), salidas);
+        Lotes lts = contarLotes(cliente, est);
+        Map<UUID, Carga> cargas = contarAnimales(cliente, est);
+        cargas.putAll(lts.cargas());
+        // La estadía de un lote que se cerró o se trasladó a otra finca no ocupa el potrero
+        // (queda abierta en la base: si se anula el traslado, el lote vuelve a estar ahí).
+        List<RegistroPastoreo> abiertos = registros.abiertos(cliente, est).stream()
+                .filter(r -> r.getLoteId() == null || lts.lotes().containsKey(r.getLoteId())).toList();
+        return new Contexto(rds, lts.lotes(), cargas, abiertos, salidas);
+    }
+
+    /**
+     * Lotes activos de la finca con su carga: actuales × peso promedio, o un peso
+     * típico por especie si nunca se pesaron (cerdo 60 kg, gallina 2, pato 3).
+     */
+    private Lotes contarLotes(UUID cliente, UUID est) {
+        Map<UUID, LoteActivo> lts = new java.util.LinkedHashMap<>();
+        Map<UUID, Carga> cargas = new HashMap<>();
+        jdbc.sql("""
+                SELECT l.id, l.codigo, e.nombre AS especie, l.cantidad_actual,
+                       l.cantidad_actual * coalesce(l.peso_promedio_kg,
+                           CASE l.especie_id WHEN 2 THEN 60 WHEN 5 THEN 2 WHEN 6 THEN 2 ELSE 3 END) AS kg
+                FROM lote l JOIN especie e ON e.id = l.especie_id
+                WHERE l.cliente_id = :cliente AND l.establecimiento_id = :est AND l.estado = 'ACTIVO'""")
+                .param("cliente", cliente).param("est", est)
+                .query((rs, i) -> {
+                    UUID id = rs.getObject("id", UUID.class);
+                    lts.put(id, new LoteActivo(id, rs.getString("codigo"), rs.getString("especie")));
+                    return cargas.put(id, new Carga(rs.getInt("cantidad_actual"),
+                            rs.getBigDecimal("kg").divide(KG_UA, 1, RoundingMode.HALF_UP)));
+                })
+                .list();
+        return new Lotes(lts, cargas);
     }
 
     private Map<UUID, Carga> contarAnimales(UUID cliente, UUID est) {
@@ -410,7 +492,7 @@ public class RecursosService {
         List<PotreroEstado> activos = lista.stream().filter(PotreroEstado::activo).toList();
 
         Map<UUID, RegistroPastoreo> dondeEsta = ctx.abiertos.stream()
-                .collect(Collectors.toMap(RegistroPastoreo::getRodeoId, Function.identity()));
+                .collect(Collectors.toMap(RegistroPastoreo::getGrupoId, Function.identity()));
         List<RodeoUbicacion> ubicaciones = ctx.rodeos.values().stream().filter(Rodeo::isActivo).map(rd -> {
             Carga c = ctx.cargas.getOrDefault(rd.getId(), Carga.VACIA);
             RegistroPastoreo reg = dondeEsta.get(rd.getId());
@@ -418,6 +500,14 @@ public class RecursosService {
                     reg == null ? null : reg.getPotreroId(), reg == null ? null : reg.getId(),
                     reg == null ? null : reg.getEntrada());
         }).toList();
+        List<LoteUbicacion> lotes = ctx.lotes.values().stream()
+                .sorted(Comparator.comparing(LoteActivo::codigo, RecursosService::compararNatural)).map(l -> {
+                    Carga c = ctx.cargas.getOrDefault(l.id(), Carga.VACIA);
+                    RegistroPastoreo reg = dondeEsta.get(l.id());
+                    return new LoteUbicacion(l.id(), l.codigo(), l.especie(), c.cabezas, c.ua,
+                            reg == null ? null : reg.getPotreroId(), reg == null ? null : reg.getId(),
+                            reg == null ? null : reg.getEntrada());
+                }).toList();
 
         List<FuenteAguaDto> agua = fuentes.findByClienteIdAndEstablecimientoIdOrderByNombre(cliente, est).stream()
                 .map(RecursosService::dto).toList();
@@ -443,7 +533,7 @@ public class RecursosService {
                 (int) activos.stream().filter(p -> p.estado() == EstadoPotrero.LISTO
                         || p.estado() == EstadoPotrero.SIN_USO).count(),
                 (int) activos.stream().filter(p -> p.estado() == EstadoPotrero.DESCANSO).count(),
-                lista, ubicaciones, agua);
+                lista, ubicaciones, lotes, agua);
     }
 
     /**
@@ -477,9 +567,8 @@ public class RecursosService {
         List<RegistroPastoreo> aqui = ctx.abiertos.stream().filter(r -> r.getPotreroId().equals(p.getId()))
                 .sorted(Comparator.comparing(RegistroPastoreo::getEntrada)).toList();
         List<Ocupante> ocupantes = aqui.stream().map(r -> {
-            Carga c = ctx.cargas.getOrDefault(r.getRodeoId(), Carga.VACIA);
-            Rodeo rd = ctx.rodeos.get(r.getRodeoId());
-            return new Ocupante(r.getId(), r.getRodeoId(), rd == null ? "Rodeo" : rd.getNombre(), r.getEntrada(),
+            Carga c = ctx.cargas.getOrDefault(r.getGrupoId(), Carga.VACIA);
+            return new Ocupante(r.getId(), r.getRodeoId(), r.getLoteId(), ctx.nombre(r), r.getEntrada(),
                     c.cabezas, c.ua);
         }).toList();
 

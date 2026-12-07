@@ -182,6 +182,76 @@ class PastoreoIntegracionTest extends IntegracionBase {
         assertThat(jdbcApp.queryForObject("SELECT count(*) FROM potrero", Long.class)).isZero(); // RLS sin tenant
     }
 
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> loteEnPanel(Map<String, Object> panel, String id) {
+        return ((List<Map<String, Object>>) panel.get("lotes")).stream()
+                .filter(p -> p.get("id").equals(id)).findFirst().orElseThrow();
+    }
+
+    @Test
+    void lotesDeCerdosEnPotreros() {
+        String t = tokenNuevoCliente("Granja Porcina");
+        String finca = (String) post(t, "/api/establecimientos", Map.of("nombre", "La Porqueriza")).get("id");
+        String otra = (String) post(t, "/api/establecimientos", Map.of("nombre", "El Anexo")).get("id");
+        String base = "/api/establecimientos/" + finca;
+        String piquete = (String) potrero(post(t, base + "/potreros",
+                Map.of("nombre", "Piquete", "superficieHa", 2)), "Piquete").get("id");
+        String otroAnexo = (String) potrero(post(t, "/api/establecimientos/" + otra + "/potreros",
+                Map.of("nombre", "Anexo 1", "superficieHa", 3)), "Anexo 1").get("id");
+
+        // 20 cerdos de 45 kg = 900 kg = 2 UA; 10 cerdos sin pesar cuentan 60 kg cada uno.
+        @SuppressWarnings("unchecked")
+        String lote = (String) ((Map<String, Object>) post(t, base + "/lotes", Map.of("codigo", "C-1", "especieId", 2,
+                "proposito", "ENGORDE", "cantidad", 20, "pesoPromedioKg", 45, "fechaIngreso", hace(30)))
+                .get("lote")).get("id");
+        @SuppressWarnings("unchecked")
+        String lote2 = (String) ((Map<String, Object>) post(t, base + "/lotes", Map.of("codigo", "C-2", "especieId", 2,
+                "proposito", "ENGORDE", "cantidad", 10, "fechaIngreso", hace(30))).get("lote")).get("id");
+
+        var panel = get(t, base + "/pastoreo");
+        assertThat(loteEnPanel(panel, lote2).get("ua")).isEqualTo(1.3); // 600 kg
+        assertThat(loteEnPanel(panel, lote).get("potreroId")).isNull();
+
+        // Rodeo y lote a la vez, o ninguno: 400.
+        String rodeo = (String) post(t, base + "/rodeos", Map.of("nombre", "Madres", "proposito", "CRIA")).get("id");
+        assertThat(postFallido(t, base + "/pastoreo/movimientos", Map.of("id", UUID.randomUUID().toString(),
+                "rodeoId", rodeo, "loteId", lote, "potreroId", piquete))).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(postFallido(t, base + "/pastoreo/movimientos", Map.of("id", UUID.randomUUID().toString(),
+                "potreroId", piquete))).isEqualTo(HttpStatus.BAD_REQUEST);
+        // Un lote de otra finca no entra a este piquete.
+        assertThat(postFallido(t, "/api/establecimientos/" + otra + "/pastoreo/movimientos", Map.of(
+                "id", UUID.randomUUID().toString(), "loteId", lote, "potreroId", otroAnexo)))
+                .isEqualTo(HttpStatus.NOT_FOUND);
+
+        panel = post(t, base + "/pastoreo/movimientos", Map.of("id", UUID.randomUUID().toString(), "loteId", lote,
+                "potreroId", piquete, "fecha", hace(10)));
+        var pq = potrero(panel, "Piquete");
+        assertThat(pq.get("estado")).isEqualTo("OCUPADO");
+        @SuppressWarnings("unchecked")
+        var ocupante = ((List<Map<String, Object>>) pq.get("ocupantes")).getFirst();
+        assertThat(ocupante).containsEntry("rodeo", "Lote C-1").containsEntry("loteId", lote).containsEntry("cabezas", 20);
+        assertThat(num(pq.get("cargaUaHa"))).isEqualTo(1.0); // 2 UA en 2 ha
+        assertThat(loteEnPanel(panel, lote).get("potreroId")).isEqualTo(piquete);
+        @SuppressWarnings("unchecked")
+        var hist = (List<Map<String, Object>>) get(t, "/api/potreros/" + piquete).get("historial");
+        assertThat(hist.getFirst()).containsEntry("rodeo", "Lote C-1").containsEntry("loteId", lote);
+
+        // Se traslada a la otra finca: el piquete queda libre y allá se mete en un potrero.
+        post(t, "/api/lotes/" + lote + "/eventos", Map.of("id", UUID.randomUUID().toString(), "tipo", "TRASLADO",
+                "fecha", hace(5), "datos", Map.of("destinoId", otra)));
+        assertThat(potrero(get(t, base + "/pastoreo"), "Piquete").get("estado")).isEqualTo("SIN_USO");
+        panel = post(t, "/api/establecimientos/" + otra + "/pastoreo/movimientos", Map.of(
+                "id", UUID.randomUUID().toString(), "loteId", lote, "potreroId", otroAnexo, "fecha", hace(4)));
+        assertThat(potrero(panel, "Anexo 1").get("estado")).isEqualTo("OCUPADO");
+        assertThat(potrero(get(t, base + "/pastoreo"), "Piquete").get("estado")).isEqualTo("DESCANSO");
+
+        // Un lote cerrado (murieron todos) no se mueve.
+        post(t, "/api/lotes/" + lote2 + "/eventos", Map.of("id", UUID.randomUUID().toString(), "tipo", "MORTALIDAD",
+                "cantidad", 10));
+        assertThat(postFallido(t, base + "/pastoreo/movimientos", Map.of("id", UUID.randomUUID().toString(),
+                "loteId", lote2, "potreroId", piquete))).isEqualTo(HttpStatus.CONFLICT);
+    }
+
     private void estadoFuente(String t, String fuente, Map<String, Object> cuerpo) {
         http.put().uri("/api/fuentes-agua/" + fuente + "/estado").header("Authorization", "Bearer " + t)
                 .body(cuerpo).retrieve().toBodilessEntity();

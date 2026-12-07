@@ -17,19 +17,21 @@ public interface RegistroPastoreoRepository extends JpaRepository<RegistroPastor
             + "AND r.salida IS NULL AND r.anulado = false")
     List<RegistroPastoreo> abiertos(UUID cliente, UUID est);
 
-    @Query("SELECT r FROM RegistroPastoreo r WHERE r.clienteId = :cliente AND r.rodeoId = :rodeo "
-            + "AND r.salida IS NULL AND r.anulado = false")
-    Optional<RegistroPastoreo> abiertoDelRodeo(UUID cliente, UUID rodeo);
+    // "grupo" = el id de un rodeo o de un lote (los dos son UUID: no se confunden).
 
-    /** Último momento registrado del rodeo (entrada o salida): no se aceptan movimientos anteriores. */
+    @Query("SELECT r FROM RegistroPastoreo r WHERE r.clienteId = :cliente "
+            + "AND (r.rodeoId = :grupo OR r.loteId = :grupo) AND r.salida IS NULL AND r.anulado = false")
+    Optional<RegistroPastoreo> abiertoDelGrupo(UUID cliente, UUID grupo);
+
+    /** Último momento registrado del rodeo o lote (entrada o salida): no se aceptan movimientos anteriores. */
     @Query("SELECT max(coalesce(r.salida, r.entrada)) FROM RegistroPastoreo r "
-            + "WHERE r.clienteId = :cliente AND r.rodeoId = :rodeo AND r.anulado = false")
-    Instant ultimoMovimiento(UUID cliente, UUID rodeo);
+            + "WHERE r.clienteId = :cliente AND (r.rodeoId = :grupo OR r.loteId = :grupo) AND r.anulado = false")
+    Instant ultimoMovimiento(UUID cliente, UUID grupo);
 
     /** La estadía que se cerró justo cuando empezó otra (para reabrirla si esa se anula). */
-    @Query("SELECT r FROM RegistroPastoreo r WHERE r.clienteId = :cliente AND r.rodeoId = :rodeo "
-            + "AND r.salida = :salida AND r.anulado = false")
-    List<RegistroPastoreo> cerradosEn(UUID cliente, UUID rodeo, Instant salida);
+    @Query("SELECT r FROM RegistroPastoreo r WHERE r.clienteId = :cliente "
+            + "AND (r.rodeoId = :grupo OR r.loteId = :grupo) AND r.salida = :salida AND r.anulado = false")
+    List<RegistroPastoreo> cerradosEn(UUID cliente, UUID grupo, Instant salida);
 
     /** Última salida de cada potrero de la finca: [potreroId, salida]. */
     @Query("SELECT r.potreroId, max(r.salida) FROM RegistroPastoreo r WHERE r.clienteId = :cliente "

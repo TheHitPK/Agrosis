@@ -104,7 +104,7 @@ class _PotrerosPageState extends State<PotrerosPage> {
     if (mounted) _recargar();
   }
 
-  Future<void> _mover(PanelPastoreo panel, {RodeoUbicacion? rodeo}) async {
+  Future<void> _mover(PanelPastoreo panel, {GrupoPastoreo? grupo}) async {
     final r = await showModalBottomSheet<PanelPastoreo>(
       context: context,
       isScrollControlled: true,
@@ -115,7 +115,7 @@ class _PotrerosPageState extends State<PotrerosPage> {
         api: widget.sesion.api,
         establecimientoId: widget.establecimiento.id,
         panel: panel,
-        rodeo: rodeo,
+        grupo: grupo,
       ),
     );
     _mostrar(r);
@@ -193,7 +193,7 @@ class _PotrerosPageState extends State<PotrerosPage> {
                   panel: panel,
                   pendientes: _offline.deAnimal(_clave),
                   alAbrir: _abrirPotrero,
-                  alMover: puedeEscribir ? (r) => _mover(panel, rodeo: r) : null,
+                  alMover: puedeEscribir ? (g) => _mover(panel, grupo: g) : null,
                   alAgregarFuente: puedeEscribir ? () => _nuevaFuente(panel) : null,
                   alTocarFuente: _abrirFuente,
                 ),
@@ -218,7 +218,7 @@ class _Contenido extends StatelessWidget {
   final PanelPastoreo panel;
   final List<Pendiente> pendientes;
   final ValueChanged<Potrero> alAbrir;
-  final ValueChanged<RodeoUbicacion>? alMover;
+  final ValueChanged<GrupoPastoreo>? alMover;
   final VoidCallback? alAgregarFuente;
   final ValueChanged<FuenteAgua> alTocarFuente;
 
@@ -299,7 +299,14 @@ class _Contenido extends StatelessWidget {
         if (panel.rodeos.isNotEmpty) ...[
           titulo('Rodeos'),
           for (final r in panel.rodeos) ...[
-            _FilaRodeo(r, potrero: panel.potrero(r.potreroId), alMover: alMover == null ? null : () => alMover!(r)),
+            _FilaGrupo(r, potrero: panel.potrero(r.potreroId), alMover: alMover == null ? null : () => alMover!(r)),
+            sep,
+          ],
+        ],
+        if (panel.lotes.isNotEmpty) ...[
+          titulo('Lotes'),
+          for (final l in panel.lotes) ...[
+            _FilaGrupo(l, potrero: panel.potrero(l.potreroId), alMover: alMover == null ? null : () => alMover!(l)),
             sep,
           ],
         ],
@@ -376,10 +383,10 @@ class _FilaPotrero extends StatelessWidget {
   }
 }
 
-class _FilaRodeo extends StatelessWidget {
-  const _FilaRodeo(this.r, {required this.potrero, required this.alMover});
+class _FilaGrupo extends StatelessWidget {
+  const _FilaGrupo(this.r, {required this.potrero, required this.alMover});
 
-  final RodeoUbicacion r;
+  final GrupoPastoreo r;
   final Potrero? potrero;
   final VoidCallback? alMover;
 
@@ -395,7 +402,7 @@ class _FilaRodeo extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(AgroEspacio.m, AgroEspacio.s, AgroEspacio.s, AgroEspacio.s),
         child: Row(
           children: [
-            Icon(Icons.groups_2_outlined, color: esquema.primary),
+            Icon(r is LoteUbicacion ? Icons.egg_alt_outlined : Icons.groups_2_outlined, color: esquema.primary),
             const SizedBox(width: AgroEspacio.m),
             Expanded(
               child: Column(
@@ -403,7 +410,7 @@ class _FilaRodeo extends StatelessWidget {
                 children: [
                   Text(r.nombre, style: t.titleSmall?.copyWith(fontWeight: FontWeight.w600),
                       overflow: TextOverflow.ellipsis),
-                  Text('${r.cabezas} cabezas · $donde',
+                  Text('${r.detalle} · $donde',
                       style: t.bodySmall?.copyWith(color: esquema.onSurfaceVariant), maxLines: 2,
                       overflow: TextOverflow.ellipsis),
                 ],
@@ -474,22 +481,22 @@ class _FilaFuente extends StatelessWidget {
 // Mover un rodeo
 // ---------------------------------------------------------------------------
 
-/// Mueve un rodeo a otro potrero (o lo saca). Devuelve el panel actualizado,
-/// o null si se canceló o quedó en la cola sin señal.
+/// Mueve un rodeo o un lote a otro potrero (o lo saca). Devuelve el panel
+/// actualizado, o null si se canceló o quedó en la cola sin señal.
 class MoverRodeoSheet extends StatefulWidget {
   const MoverRodeoSheet({
     super.key,
     required this.api,
     required this.establecimientoId,
     required this.panel,
-    this.rodeo,
+    this.grupo,
     this.destino,
   });
 
   final ApiClient api;
   final String establecimientoId;
   final PanelPastoreo panel;
-  final RodeoUbicacion? rodeo;
+  final GrupoPastoreo? grupo;
 
   /// Potrero de destino ya elegido (al abrir desde la ficha del potrero).
   final Potrero? destino;
@@ -504,10 +511,10 @@ const _sinDestino = '';
 class _MoverRodeoSheetState extends State<MoverRodeoSheet> {
   final String _id = uuidV4();
   final _observacion = TextEditingController();
-  late RodeoUbicacion? _rodeo = widget.rodeo ??
+  late GrupoPastoreo? _rodeo = widget.grupo ??
       (widget.destino == null
           ? null
-          : widget.panel.rodeos.where((r) => r.potreroId != widget.destino!.id).firstOrNull);
+          : widget.panel.grupos.where((r) => r.potreroId != widget.destino!.id).firstOrNull);
   late String? _destino = widget.destino?.id;
   DateTime _fecha = DateTime.now();
   bool _enviando = false;
@@ -522,7 +529,7 @@ class _MoverRodeoSheetState extends State<MoverRodeoSheet> {
   Future<void> _guardar() async {
     final rodeo = _rodeo;
     if (rodeo == null || _destino == null) {
-      setState(() => _error = rodeo == null ? 'Elige el rodeo' : 'Elige a dónde va');
+      setState(() => _error = rodeo == null ? 'Elige el rodeo o el lote' : 'Elige a dónde va');
       return;
     }
     final destino = widget.panel.potrero(_destino == _sinDestino ? null : _destino);
@@ -535,7 +542,7 @@ class _MoverRodeoSheetState extends State<MoverRodeoSheet> {
         '/api/establecimientos/${widget.establecimientoId}/pastoreo/movimientos',
         {
           'id': _id,
-          'rodeoId': rodeo.id,
+          if (rodeo is LoteUbicacion) 'loteId': rodeo.id else 'rodeoId': rodeo.id,
           'potreroId': ?destino?.id,
           'fecha': instanteIso(_fecha),
           if (_observacion.text.trim().isNotEmpty) 'observacion': _observacion.text.trim(),
@@ -575,20 +582,24 @@ class _MoverRodeoSheetState extends State<MoverRodeoSheet> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Mover rodeo', style: t.headlineSmall),
+            Text(widget.panel.lotes.isEmpty ? 'Mover rodeo' : 'Mover rodeo o lote', style: t.headlineSmall),
             sep,
-            if (widget.panel.rodeos.isEmpty)
-              const MensajeError('La finca no tiene rodeos: créalos desde el hato.')
+            if (widget.panel.grupos.isEmpty)
+              const MensajeError('La finca no tiene rodeos ni lotes: créalos desde el hato o los lotes.')
             else
               DropdownButtonFormField<String>(
                 initialValue: _rodeo?.id,
-                decoration: const InputDecoration(labelText: 'Rodeo'),
+                isExpanded: true,
+                decoration: InputDecoration(labelText: widget.panel.lotes.isEmpty ? 'Rodeo' : 'Rodeo o lote'),
                 items: [
-                  for (final r in widget.panel.rodeos)
-                    DropdownMenuItem(value: r.id, child: Text('${r.nombre} · ${r.cabezas} cabezas')),
+                  for (final r in widget.panel.grupos)
+                    DropdownMenuItem(
+                      value: r.id,
+                      child: Text('${r.nombre} · ${r.detalle}', overflow: TextOverflow.ellipsis),
+                    ),
                 ],
                 onChanged: (id) => setState(() {
-                  _rodeo = widget.panel.rodeos.firstWhere((r) => r.id == id);
+                  _rodeo = widget.panel.grupos.firstWhere((r) => r.id == id);
                   if (_destino == _rodeo!.potreroId) _destino = null;
                 }),
               ),

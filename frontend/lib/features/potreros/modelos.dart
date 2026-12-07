@@ -64,14 +64,20 @@ DateTime? _fecha(Object? v) => v == null ? null : DateTime.parse(v as String);
 class Ocupante {
   Ocupante.desdeJson(Map<String, dynamic> j)
       : registroId = j['registroId'] as String,
-        rodeoId = j['rodeoId'] as String,
+        rodeoId = j['rodeoId'] as String?,
+        loteId = j['loteId'] as String?,
         rodeo = j['rodeo'] as String,
         desde = DateTime.parse(j['desde'] as String),
         cabezas = (j['cabezas'] as num).toInt(),
         ua = _num(j['ua']) ?? 0;
 
   final String registroId;
-  final String rodeoId;
+
+  /// Un rodeo o un lote (uno de los dos).
+  final String? rodeoId;
+  final String? loteId;
+
+  /// Nombre del rodeo o "Lote C-1".
   final String rodeo;
   final DateTime desde;
   final int cabezas;
@@ -146,7 +152,21 @@ class Potrero {
 
 String _dias(int d) => d == 1 ? '1 día' : '$d días';
 
-class RodeoUbicacion {
+/// Lo que se mueve entre potreros: un rodeo o un lote (cerdos, aves, patos).
+sealed class GrupoPastoreo {
+  String get id;
+
+  /// "Vacas paridas" o "Lote C-1".
+  String get nombre;
+
+  /// "40 cabezas" / "20 cerdos (Porcino)".
+  String get detalle;
+  int get cabezas;
+  String? get potreroId;
+  DateTime? get desde;
+}
+
+class RodeoUbicacion implements GrupoPastoreo {
   RodeoUbicacion.desdeJson(Map<String, dynamic> j)
       : id = j['id'] as String,
         nombre = j['nombre'] as String,
@@ -156,13 +176,52 @@ class RodeoUbicacion {
         registroId = j['registroId'] as String?,
         desde = _fecha(j['desde']);
 
+  @override
   final String id;
+  @override
   final String nombre;
+  @override
   final int cabezas;
   final double ua;
+  @override
   final String? potreroId;
   final String? registroId;
+  @override
   final DateTime? desde;
+
+  @override
+  String get detalle => '$cabezas cabezas';
+}
+
+class LoteUbicacion implements GrupoPastoreo {
+  LoteUbicacion.desdeJson(Map<String, dynamic> j)
+      : id = j['id'] as String,
+        codigo = j['codigo'] as String,
+        especie = j['especie'] as String,
+        cabezas = (j['cabezas'] as num).toInt(),
+        ua = _num(j['ua']) ?? 0,
+        potreroId = j['potreroId'] as String?,
+        registroId = j['registroId'] as String?,
+        desde = _fecha(j['desde']);
+
+  @override
+  final String id;
+  final String codigo;
+  final String especie;
+  @override
+  final int cabezas;
+  final double ua;
+  @override
+  final String? potreroId;
+  final String? registroId;
+  @override
+  final DateTime? desde;
+
+  @override
+  String get nombre => 'Lote $codigo';
+
+  @override
+  String get detalle => '$cabezas animales · $especie';
 }
 
 class FuenteAgua {
@@ -231,6 +290,9 @@ class PanelPastoreo {
         enDescanso = (j['enDescanso'] as num).toInt(),
         potreros = [for (final p in j['potreros'] as List<dynamic>) Potrero.desdeJson(p as Map<String, dynamic>)],
         rodeos = [for (final r in j['rodeos'] as List<dynamic>) RodeoUbicacion.desdeJson(r as Map<String, dynamic>)],
+        lotes = [
+          for (final l in (j['lotes'] as List<dynamic>?) ?? const []) LoteUbicacion.desdeJson(l as Map<String, dynamic>),
+        ],
         fuentes = [for (final f in j['fuentes'] as List<dynamic>) FuenteAgua.desdeJson(f as Map<String, dynamic>)];
 
   final LatLng? centro;
@@ -240,7 +302,11 @@ class PanelPastoreo {
   final int enDescanso;
   final List<Potrero> potreros;
   final List<RodeoUbicacion> rodeos;
+  final List<LoteUbicacion> lotes;
   final List<FuenteAgua> fuentes;
+
+  /// Todo lo que se puede mover entre potreros: rodeos y después lotes.
+  List<GrupoPastoreo> get grupos => [...rodeos, ...lotes];
 
   List<Potrero> get activos => potreros.where((p) => p.activo).toList();
 
@@ -250,7 +316,8 @@ class PanelPastoreo {
 class RegistroPastoreo {
   RegistroPastoreo.desdeJson(Map<String, dynamic> j)
       : id = j['id'] as String,
-        rodeoId = j['rodeoId'] as String,
+        rodeoId = j['rodeoId'] as String?,
+        loteId = j['loteId'] as String?,
         rodeo = j['rodeo'] as String,
         entrada = DateTime.parse(j['entrada'] as String),
         salida = _fecha(j['salida']),
@@ -261,7 +328,10 @@ class RegistroPastoreo {
         motivoAnulacion = j['motivoAnulacion'] as String?;
 
   final String id;
-  final String rodeoId;
+  final String? rodeoId;
+  final String? loteId;
+
+  /// Nombre del rodeo o "Lote C-1".
   final String rodeo;
   final DateTime entrada;
   final DateTime? salida;
