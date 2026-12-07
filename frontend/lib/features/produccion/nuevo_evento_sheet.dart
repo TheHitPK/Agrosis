@@ -6,6 +6,7 @@ import '../../core/uuid.dart';
 import '../../ui/componentes.dart';
 import '../../ui/tema.dart';
 import '../offline/barra_sincronizacion.dart';
+import '../sanidad/guias.dart';
 import 'modelos.dart';
 
 /// Registro de un evento sobre un animal. Devuelve la ficha recalculada o null.
@@ -69,6 +70,7 @@ class _FormularioEventoState extends State<_FormularioEvento> {
   bool _conCria = true;
   Sexo _criaSexo = Sexo.h;
   List<Rodeo>? _rodeos;
+  Guia? _guia; // venta: la guía SIGMAV que la ampara
   bool _enviando = false;
   String? _error;
 
@@ -107,6 +109,7 @@ class _FormularioEventoState extends State<_FormularioEvento> {
       _texto1.clear();
       _texto2.clear();
       _numero.clear();
+      _guia = null;
     });
     if (t == TipoEvento.cambioRodeo && _rodeos == null) _cargarRodeos();
     if (t == TipoEvento.servicio && _toros == null) _cargarToros();
@@ -165,7 +168,7 @@ class _FormularioEventoState extends State<_FormularioEvento> {
       TipoEvento.venta => {
           'precioUsd': ?_num(_numero.text),
           'comprador': ?texto(_texto1),
-          'guiaMovilizacion': ?texto(_texto2),
+          if (_guia != null) 'guiaId': _guia!.id else 'guiaMovilizacion': ?texto(_texto2),
         },
       TipoEvento.muerte => {'causa': ?texto(_texto1)},
       _ => {},
@@ -216,6 +219,14 @@ class _FormularioEventoState extends State<_FormularioEvento> {
     } finally {
       if (mounted) setState(() => _enviando = false);
     }
+  }
+
+  Future<void> _elegirGuia() async {
+    final g = await elegirGuiaVenta(context,
+        api: widget.api,
+        establecimientoId: widget.establecimientoId,
+        animal: AnimalRef(_animal.id, _animal.identificacion, _animal.nombre));
+    if (g != null && mounted) setState(() => _guia = g);
   }
 
   Future<bool> _confirmarBaja() async {
@@ -518,13 +529,21 @@ class _FormularioEventoState extends State<_FormularioEvento> {
           separador,
           TextFormField(controller: _texto1, decoration: const InputDecoration(labelText: 'Comprador (opcional)')),
           separador,
-          TextFormField(
-            controller: _texto2,
-            decoration: const InputDecoration(
-              labelText: 'N° de guía de movilización SIGMAV',
-              helperText: 'Documento INSAI obligatorio para trasladar el animal',
-            ),
+          CampoGuiaVenta(
+            guia: _guia,
+            alElegir: _elegirGuia,
+            alQuitar: () => setState(() => _guia = null),
           ),
+          if (_guia == null) ...[
+            const SizedBox(height: AgroEspacio.s),
+            TextFormField(
+              controller: _texto2,
+              decoration: const InputDecoration(
+                labelText: 'O solo el N° de guía (opcional)',
+                helperText: 'La guía SIGMAV es obligatoria para trasladar el animal',
+              ),
+            ),
+          ],
           separador,
         ];
       case TipoEvento.muerte:

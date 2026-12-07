@@ -23,8 +23,13 @@ class ArchivoFactura {
 enum _Origen { camara, galeria, archivo }
 
 /// Pregunta de dónde sale la factura (cámara, galería o un PDF) y la devuelve.
-/// Null si se canceló. Los errores se avisan en un SnackBar.
-Future<ArchivoFactura?> elegirFactura(BuildContext context) async {
+/// Null si se canceló. Los errores se avisan en un SnackBar. Sirve también para
+/// otros documentos (la guía de movilización) cambiando los textos.
+Future<ArchivoFactura?> elegirFactura(
+  BuildContext context, {
+  String consejoFoto = 'Sobre una mesa, con buena luz y la factura completa',
+  String consejoPdf = 'La factura digital que te mandó el proveedor',
+}) async {
   final origen = await showModalBottomSheet<_Origen>(
     context: context,
     showDragHandle: true,
@@ -35,7 +40,7 @@ Future<ArchivoFactura?> elegirFactura(BuildContext context) async {
           ListTile(
             leading: const Icon(Icons.photo_camera_outlined),
             title: const Text('Tomar foto'),
-            subtitle: const Text('Sobre una mesa, con buena luz y la factura completa'),
+            subtitle: Text(consejoFoto),
             onTap: () => Navigator.pop(ctx, _Origen.camara),
           ),
           ListTile(
@@ -46,7 +51,7 @@ Future<ArchivoFactura?> elegirFactura(BuildContext context) async {
           ListTile(
             leading: const Icon(Icons.picture_as_pdf_outlined),
             title: const Text('Elegir un PDF'),
-            subtitle: const Text('La factura digital que te mandó el proveedor'),
+            subtitle: Text(consejoPdf),
             onTap: () => Navigator.pop(ctx, _Origen.archivo),
           ),
           const SizedBox(height: AgroEspacio.s),
@@ -89,53 +94,80 @@ Future<Gasto> subirFactura(ApiClient api, String gastoId, ArchivoFactura f) asyn
 }
 
 /// Muestra la factura: la foto con zoom o el PDF (con opción de imprimir o compartir).
-class FacturaPage extends StatefulWidget {
+class FacturaPage extends StatelessWidget {
   const FacturaPage({super.key, required this.api, required this.gasto});
 
   final ApiClient api;
   final Gasto gasto;
 
   @override
-  State<FacturaPage> createState() => _FacturaPageState();
+  Widget build(BuildContext context) => VisorDocumentoPage(
+        api: api,
+        archivoId: gasto.facturaId!,
+        esPdf: gasto.facturaEsPdf,
+        titulo: 'Factura · ${gasto.titulo}',
+        nombrePdf: 'factura-${gasto.numeroDocumento ?? gasto.id}.pdf',
+      );
 }
 
-class _FacturaPageState extends State<FacturaPage> {
-  late Future<Uint8List> _carga = widget.api.bytes('/api/archivos/${widget.gasto.facturaId}');
+/// Un documento subido (foto o PDF): la foto con zoom o el PDF con opción de
+/// imprimir o compartir. Lo usan la factura y la guía de movilización.
+class VisorDocumentoPage extends StatefulWidget {
+  const VisorDocumentoPage({
+    super.key,
+    required this.api,
+    required this.archivoId,
+    required this.esPdf,
+    required this.titulo,
+    required this.nombrePdf,
+  });
+
+  final ApiClient api;
+  final String archivoId;
+  final bool esPdf;
+  final String titulo;
+  final String nombrePdf;
+
+  @override
+  State<VisorDocumentoPage> createState() => _VisorDocumentoPageState();
+}
+
+class _VisorDocumentoPageState extends State<VisorDocumentoPage> {
+  late Future<Uint8List> _carga = widget.api.bytes('/api/archivos/${widget.archivoId}');
 
   @override
   Widget build(BuildContext context) {
-    final g = widget.gasto;
     return Scaffold(
-      appBar: AppBar(title: Text('Factura · ${g.titulo}', overflow: TextOverflow.ellipsis)),
+      appBar: AppBar(title: Text(widget.titulo, overflow: TextOverflow.ellipsis)),
       body: FutureBuilder<Uint8List>(
         future: _carga,
         builder: (context, s) {
           if (s.hasError) {
             return PanelEstado(
               icono: Icons.cloud_off_outlined,
-              titulo: 'No se pudo abrir la factura',
+              titulo: 'No se pudo abrir el documento',
               texto: s.error is ApiException ? (s.error as ApiException).mensaje : 'Revisa la conexión.',
               accion: FilledButton(
                 onPressed: () => setState(() {
-                  _carga = widget.api.bytes('/api/archivos/${g.facturaId}');
+                  _carga = widget.api.bytes('/api/archivos/${widget.archivoId}');
                 }),
                 child: const Text('Reintentar'),
               ),
             );
           }
           if (!s.hasData) return const Center(child: CircularProgressIndicator());
-          if (g.facturaEsPdf) {
+          if (widget.esPdf) {
             return PdfPreview(
               build: (_) async => s.data!,
               canChangeOrientation: false,
               canChangePageFormat: false,
               canDebug: false,
-              pdfFileName: 'factura-${g.numeroDocumento ?? g.id}.pdf',
+              pdfFileName: widget.nombrePdf,
             );
           }
           return InteractiveViewer(
             maxScale: 6,
-            child: Center(child: Image.memory(s.data!, semanticLabel: 'Foto de la factura')),
+            child: Center(child: Image.memory(s.data!, semanticLabel: widget.titulo)),
           );
         },
       ),

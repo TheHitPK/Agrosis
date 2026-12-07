@@ -11,6 +11,7 @@ import '../../ui/vidrio.dart';
 import '../finanzas/imputacion.dart' show TarjetaGastosImputados;
 import '../offline/barra_sincronizacion.dart';
 import '../produccion/modelos.dart' show instanteIso;
+import '../sanidad/guias.dart';
 import '../sanidad/modelos.dart' show Producto;
 import 'modelos.dart';
 
@@ -343,6 +344,7 @@ class _RegistroLoteSheetState extends State<RegistroLoteSheet> {
   final _texto = TextEditingController(); // causa / alimento / comprador / producto / motivo
   final _numero = TextEditingController(); // precio / dosis / rotos
   final _guia = TextEditingController();
+  Guia? _guiaElegida; // la guía SIGMAV que ampara la venta
   final _observacion = TextEditingController();
   final String _id = uuidV4();
 
@@ -376,6 +378,7 @@ class _RegistroLoteSheetState extends State<RegistroLoteSheet> {
       for (final c in [_cantidad, _kg, _texto, _numero, _guia]) {
         c.clear();
       }
+      _guiaElegida = null;
     });
     if (t.aplicaProducto && _productos == null) _cargarProductos();
   }
@@ -399,7 +402,10 @@ class _RegistroLoteSheetState extends State<RegistroLoteSheet> {
         TipoEventoLote.venta => {
             'precioUsd': ?leerNumero(_numero.text),
             'comprador': ?_textoLimpio,
-            if (_guia.text.trim().isNotEmpty) 'guiaMovilizacion': _guia.text.trim(),
+            if (_guiaElegida != null)
+              'guiaId': _guiaElegida!.id
+            else if (_guia.text.trim().isNotEmpty)
+              'guiaMovilizacion': _guia.text.trim(),
           },
         TipoEventoLote.vacunacion || TipoEventoLote.tratamiento => {
             'productoId': ?_productoId,
@@ -624,13 +630,25 @@ class _RegistroLoteSheetState extends State<RegistroLoteSheet> {
             Expanded(child: texto('Comprador (opcional)')),
           ]),
           sep,
-          TextFormField(
-            controller: _guia,
-            decoration: const InputDecoration(
-              labelText: 'N° de guía de movilización SIGMAV',
-              helperText: 'Documento INSAI obligatorio para trasladar animales',
-            ),
+          CampoGuiaVenta(
+            guia: _guiaElegida,
+            alElegir: () async {
+              final g = await elegirGuiaVenta(context,
+                  api: widget.api, establecimientoId: _l.establecimientoId, lote: _l);
+              if (g != null && mounted) setState(() => _guiaElegida = g);
+            },
+            alQuitar: () => setState(() => _guiaElegida = null),
           ),
+          if (_guiaElegida == null) ...[
+            const SizedBox(height: AgroEspacio.s),
+            TextFormField(
+              controller: _guia,
+              decoration: const InputDecoration(
+                labelText: 'O solo el N° de guía (opcional)',
+                helperText: 'La guía SIGMAV es obligatoria para trasladar animales',
+              ),
+            ),
+          ],
           sep,
         ];
       case TipoEventoLote.vacunacion:

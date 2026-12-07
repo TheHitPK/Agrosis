@@ -9,6 +9,7 @@ import '../establecimientos/establecimiento.dart';
 import '../produccion/animal_page.dart';
 import '../produccion/modelos.dart';
 import 'aplicacion_sheet.dart';
+import 'guias.dart';
 import 'modelos.dart';
 
 /// Sanidad del establecimiento: agenda (dosis pendientes y retiros) y botiquín.
@@ -64,6 +65,12 @@ class _SanidadPageState extends State<SanidadPage> {
     if (p != null && mounted) _cargar();
   }
 
+  void _abrirGuias() {
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => GuiasPage(sesion: widget.sesion, establecimiento: widget.establecimiento),
+    ));
+  }
+
   void _abrirAnimal(AnimalRef a) {
     Navigator.of(context)
         .push(MaterialPageRoute<void>(
@@ -109,6 +116,18 @@ class _SanidadPageState extends State<SanidadPage> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
+                              PanelVidrio(
+                                padding: const EdgeInsets.symmetric(horizontal: AgroEspacio.s),
+                                child: ListTile(
+                                  leading: Icon(Icons.local_shipping_outlined,
+                                      color: Theme.of(context).colorScheme.primary),
+                                  title: const Text('Guías de movilización (SIGMAV)'),
+                                  subtitle: const Text('Las guías del INSAI y las ventas que amparan'),
+                                  trailing: const Icon(Icons.chevron_right),
+                                  onTap: _abrirGuias,
+                                ),
+                              ),
+                              const SizedBox(height: AgroEspacio.m),
                               _seccionDosis(a),
                               const SizedBox(height: AgroEspacio.m),
                               _seccionRetiro(a),

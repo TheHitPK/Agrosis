@@ -61,6 +61,7 @@ enum TipoEventoLote {
 class Lote {
   Lote.desdeJson(Map<String, dynamic> j)
       : id = j['id'] as String,
+        establecimientoId = j['establecimientoId'] as String? ?? '',
         codigo = j['codigo'] as String,
         especieId = (j['especieId'] as num).toInt(),
         especie = j['especie'] as String? ?? '',
@@ -79,6 +80,7 @@ class Lote {
         retiroCarneHasta = j['retiroCarneHasta'] == null ? null : DateTime.parse(j['retiroCarneHasta'] as String);
 
   final String id;
+  final String establecimientoId;
   final String codigo;
   final int especieId;
   final String especie;
