@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 
 import '../../core/api.dart';
+import '../../core/offline.dart';
+import '../../core/uuid.dart';
 import '../../ui/componentes.dart';
 import '../../ui/tema.dart';
+import '../offline/barra_sincronizacion.dart';
 import 'modelos.dart';
 
-/// Alta de un bovino. Devuelve la ficha creada o null.
+/// Alta de un bovino. Devuelve la ficha creada, o null si se canceló o quedó
+/// en cola sin señal (la lista del hato la muestra como pendiente).
 Future<AnimalDetalle?> mostrarNuevoAnimal(
   BuildContext context, {
   required ApiClient api,
@@ -35,6 +39,8 @@ class _FormularioAnimal extends StatefulWidget {
 
 class _FormularioAnimalState extends State<_FormularioAnimal> {
   final _form = GlobalKey<FormState>();
+  /// Lo genera la app: el alta puede quedar en cola sin señal y reenviarse sin duplicar.
+  final String _id = uuidV4();
   final _identificacion = TextEditingController();
   final _nombre = TextEditingController();
   final _peso = TextEditingController();
@@ -104,8 +110,10 @@ class _FormularioAnimalState extends State<_FormularioAnimal> {
     setState(() => _enviando = true);
     try {
       final peso = _numero(_peso.text);
-      final r = await widget.api.post('$_ruta/animales', {
-        'identificacion': _identificacion.text.trim(),
+      final identificacion = _identificacion.text.trim().toUpperCase();
+      final r = await widget.api.enviarConCola('$_ruta/animales', {
+        'id': _id,
+        'identificacion': identificacion,
         if (_nombre.text.trim().isNotEmpty) 'nombre': _nombre.text.trim(),
         'sexo': _sexo.codigo,
         'origen': _origen.codigo,
@@ -117,8 +125,16 @@ class _FormularioAnimalState extends State<_FormularioAnimal> {
         if (_pidePartosPrevios && _partosPrevios.text.trim().isNotEmpty)
           'partosPrevios': int.parse(_partosPrevios.text.trim()),
         if (_pideCosto && _costo.text.trim().isNotEmpty) 'costoInicialUsd': _numero(_costo.text),
-      });
-      if (mounted) Navigator.of(context).pop(AnimalDetalle.desdeJson(r as Map<String, dynamic>));
+      }, descripcion: 'Alta de $identificacion', animalId: _id);
+      if (!mounted) return;
+      switch (r) {
+        case Enviado(:final respuesta):
+          Navigator.of(context).pop(AnimalDetalle.desdeJson(respuesta as Map<String, dynamic>));
+        case EnCola():
+          // Queda en el teléfono; la lista del hato lo muestra como pendiente.
+          avisarEnCola(context);
+          Navigator.of(context).pop();
+      }
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.mensaje);
     } finally {

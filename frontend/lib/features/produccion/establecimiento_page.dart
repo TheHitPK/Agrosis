@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/api.dart';
+import '../../core/offline.dart';
 import '../../core/sesion.dart';
 import '../../ui/componentes.dart';
 import '../../ui/tema.dart';
@@ -43,6 +44,27 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
   List<Animal> _ultimos = const [];
 
   String get _ruta => '/api/establecimientos/${widget.establecimiento.id}';
+
+  Offline get _offline => widget.sesion.offline;
+
+  /// Altas hechas sin señal que todavía están en el teléfono (o que el servidor rechazó).
+  List<Pendiente> get _altasPendientes => _offline.cola.where((p) => p.ruta == '$_ruta/animales').toList();
+  int _altasEnCola = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _altasEnCola = _altasPendientes.where((p) => !p.rechazado).length;
+    _offline.addListener(_alCambiarCola);
+  }
+
+  /// Cuando se envía un alta que estaba en cola, el animal ya está en el servidor: se recarga la lista.
+  void _alCambiarCola() {
+    final ahora = _altasPendientes.where((p) => !p.rechazado).length;
+    final seEnvio = ahora < _altasEnCola;
+    setState(() => _altasEnCola = ahora);
+    if (seEnvio) _recargar();
+  }
 
   Future<List<Animal>> _cargar() async {
     final datos = await widget.sesion.api.leer('$_ruta/animales?incluirBajas=$_incluirBajas') as List<dynamic>;
@@ -107,6 +129,7 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
 
   @override
   void dispose() {
+    _offline.removeListener(_alCambiarCola);
     _busqueda.dispose();
     super.dispose();
   }
@@ -260,7 +283,8 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
               ]);
             }
             final todos = snap.data!;
-            if (todos.isEmpty) {
+            final pendientes = _altasPendientes;
+            if (todos.isEmpty && pendientes.isEmpty) {
               return ListView(padding: const EdgeInsets.all(AgroEspacio.l), children: [
                 PanelEstado(
                   icono: Icons.pets_outlined,
@@ -312,7 +336,16 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
                     ),
                   ),
                 ),
-                if (visibles.isEmpty)
+                if (pendientes.isNotEmpty)
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(AgroEspacio.l, AgroEspacio.xs, AgroEspacio.l, AgroEspacio.s),
+                    sliver: SliverList.separated(
+                      itemCount: pendientes.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: AgroEspacio.s),
+                      itemBuilder: (_, i) => _FilaPendiente(pendientes[i]),
+                    ),
+                  ),
+                if (visibles.isEmpty && todos.isNotEmpty)
                   const SliverPadding(
                     padding: EdgeInsets.all(AgroEspacio.xl),
                     sliver: SliverToBoxAdapter(child: Center(child: Text('Ningún animal coincide con el filtro.'))),
@@ -417,6 +450,45 @@ class _Resumen extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Alta hecha sin señal: está en el teléfono hasta que se envíe.
+class _FilaPendiente extends StatelessWidget {
+  const _FilaPendiente(this.p);
+
+  final Pendiente p;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final esquema = Theme.of(context).colorScheme;
+    final c = p.cuerpo;
+    final nombre = c['nombre'] as String?;
+    return FilaTranslucida(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: AgroEspacio.m, vertical: 12),
+        child: Row(children: [
+          SizedBox(
+            width: 44,
+            height: 44,
+            child: Icon(p.rechazado ? Icons.error_outline_rounded : Icons.cloud_upload_outlined,
+                color: p.rechazado ? esquema.error : esquema.onSurfaceVariant),
+          ),
+          const SizedBox(width: AgroEspacio.m),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(nombre == null ? '${c['identificacion']}' : '${c['identificacion']} · $nombre',
+                  style: t.titleSmall?.copyWith(fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis),
+              Text(
+                p.rechazado ? 'No se pudo registrar: ${p.error}' : 'Alta pendiente: se envía cuando haya señal',
+                style: t.bodySmall?.copyWith(color: p.rechazado ? esquema.error : esquema.onSurfaceVariant),
+              ),
+            ]),
+          ),
+        ]),
       ),
     );
   }
