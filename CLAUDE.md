@@ -101,7 +101,7 @@ Las fases 1–3 están hechas. La fase 5 se parte en dos: el registro interno de
 - Flutter: `features/sanidad/guias.dart` (Sanidad → Guías de movilización; alta, ficha con documento y anulación; `elegirGuiaVenta` + `CampoGuiaVenta` en las ventas de animal y lote). Sin señal, la guía nueva vuelve igual con su id para que la venta, que va detrás en la cola, la use. El visor de foto/PDF es `VisorDocumentoPage` (`finanzas/factura.dart`).
 - **Venta de varios animales** (`produccion.VentaVariosService`, `POST /api/establecimientos/{id}/ventas-animales`): un VENTA por animal en una sola transacción (si uno falla no se vende ninguno; el error lleva la identificación del animal). Precio total (repartido por peso si todos traen peso, si no en partes iguales; el último se lleva el redondeo), por kilo (peso obligatorio) o por animal, nunca mezclados. Id del evento = `nameUUIDFromBytes(ventaId + ":" + animalId)` → reenviar no duplica (va por `enviarConCola`). `datos.ventaId` agrupa los eventos. Cada evento pasa por `AnimalService.registrar` (retiro, guía, baja). App: botón "Vender los N que faltan" en la ficha de una guía vigente (`produccion/venta_varios_page.dart`, con `repartirPrecio` igual al backend para la vista previa).
 - App: en el listado del hato, el botón de la lista (✓) entra en modo "elegir varios" con **Vender (N)** (la misma `VentaVariosPage`, sin guía) y **Trasladar (N)**.
-- Pendiente: que la venta exija guía (hoy es opcional).
+- **Exigir guía (V18)**: ajuste de la cuenta `cliente.exigir_guia_venta` (por defecto false). Con true, toda VENTA de animales (también la de varios) o de un lote necesita `datos.guiaId` o un `guiaMovilizacion` no vacío → 400 (`GuiasDeVenta.exigirSiCorresponde`). La venta de huevos no. Va en `ClienteInfo` del login y de `/api/auth/yo` (la app lo guarda con la sesión y lo deja en `ApiClient.exigirGuiaVenta` para que los formularios de venta lo pidan sin señal). Lo cambia solo el ADMIN: `PUT /api/auth/ajustes` (menú de cuenta → "Ajustes de la cuenta").
 
 ### Traslado entre fincas propias — hecho (`produccion`; animales y lotes)
 - **Migración V15**: tipo `TRASLADO` en `evento_animal`. `animal.establecimiento_id` pasa a ser **proyección**: la finca del alta (el `establecimiento_id` del NACIMIENTO/INGRESO) o el `datos.destinoId` del último TRASLADO vigente (`ProyeccionAnimal`). El evento se guarda con la finca de **origen** (donde ocurrió); los eventos posteriores, con la de destino. Así pesadas, índices y ventas quedan en la finca donde pasaron.
@@ -279,6 +279,7 @@ Tokens y tema: `frontend/lib/ui/tema.dart`. Antes de crear un color o un radio n
 | GET | `/api/archivos/{id}[?miniatura=true]` | foto (acceso a la finca del archivo) |
 | POST | `/api/animales/{id}/peso-foto` (multipart `foto`) | acceso + escritura; estimación (no registra el pesaje) |
 | POST | `/api/auth/clave` | autenticado — cambia la clave propia, devuelve sesión nueva |
+| PUT | `/api/auth/ajustes` | ADMIN — ajustes de la cuenta (`exigirGuiaVenta`), devuelve el perfil |
 | GET/POST | `/api/usuarios` | ADMIN — listar / invitar (devuelve `claveTemporal`) |
 | PUT | `/api/usuarios/{id}` | ADMIN — rol, `activo`, `establecimientoIds` |
 | POST | `/api/usuarios/{id}/clave-temporal` | ADMIN — clave olvidada |

@@ -36,6 +36,10 @@ class ApiClient {
 
   String? token;
 
+  /// Ajuste de la cuenta (lo fija la sesión): las ventas piden la guía SIGMAV.
+  /// Vive aquí porque todos los formularios de venta reciben el cliente de la API.
+  bool exigirGuiaVenta = false;
+
   /// Se invoca cuando el servidor responde 401 con un token puesto (sesión vencida).
   VoidCallback? alExpirarSesion;
 

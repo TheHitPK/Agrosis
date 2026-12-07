@@ -287,6 +287,7 @@ public class AnimalService {
                             "El animal está en período de retiro de carne hasta el " + a.getRetiroCarneHasta()
                                     + " por un medicamento aplicado: no se puede vender para consumo antes de esa fecha");
                 }
+                guias.exigirSiCorresponde(a.getClienteId(), datos);
                 Object guiaId = datos.get(GuiasDeVenta.DATO_GUIA);
                 if (guiaId != null) {
                     datos.put(GuiasDeVenta.DATO_NUMERO, guias.validar(a.getClienteId(), a.getEstablecimientoId(),

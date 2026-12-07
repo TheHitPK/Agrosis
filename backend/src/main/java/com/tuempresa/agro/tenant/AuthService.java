@@ -66,9 +66,10 @@ public class AuthService {
         }
         Credencial c = cred.get();
         Usuario.Rol rol = Usuario.Rol.valueOf(c.rol());
+        ClienteInfo cliente = TenantContext.ejecutarComo(c.clienteId(), () -> tx.execute(status ->
+                ClienteInfo.de(clientes.findById(c.clienteId()).orElseThrow())));
         return sesion(c.id(), c.clienteId(), rol, c.versionSesion(),
-                new UsuarioInfo(c.id(), c.nombre(), c.email(), rol, c.debeCambiarClave()),
-                new ClienteInfo(c.clienteId(), c.clienteNombre()));
+                new UsuarioInfo(c.id(), c.nombre(), c.email(), rol, c.debeCambiarClave()), cliente);
     }
 
     /** Alta self-service: crea el cliente (tenant) y su usuario ADMIN en una sola transacción. */
@@ -87,7 +88,7 @@ public class AuthService {
 
         return sesion(admin.getId(), clienteId, admin.getRol(), admin.getVersionSesion(),
                 info(admin),
-                new ClienteInfo(clienteId, req.nombreCliente().trim()));
+                new ClienteInfo(clienteId, req.nombreCliente().trim(), false));
     }
 
     @Transactional(readOnly = true)
@@ -97,7 +98,16 @@ public class AuthService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
         Cliente c = clientes.findById(clienteId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
-        return new Perfil(info(u), new ClienteInfo(c.getId(), c.getNombre()));
+        return new Perfil(info(u), ClienteInfo.de(c));
+    }
+
+    /** Ajustes de la cuenta (solo ADMIN, lo controla el controlador). Devuelve el perfil actualizado. */
+    @Transactional
+    public Perfil cambiarAjustes(UUID usuarioId, AuthDtos.AjustesCuenta r) {
+        Cliente c = clientes.findById(TenantContext.clienteRequerido())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+        c.setExigirGuiaVenta(r.exigirGuiaVenta());
+        return perfil(usuarioId);
     }
 
     /**
@@ -119,7 +129,7 @@ public class AuthService {
             usuarios.flush();
             Cliente c = clientes.findById(clienteId).orElseThrow();
             return sesion(u.getId(), clienteId, u.getRol(), u.getVersionSesion(), info(u),
-                    new ClienteInfo(clienteId, c.getNombre()));
+                    ClienteInfo.de(c));
         });
         sesiones.olvidar(usuarioId);
         return s;

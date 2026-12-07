@@ -38,7 +38,14 @@ public final class AuthDtos {
             @NotBlank @Size(min = 8, max = 72, message = "La contraseña debe tener entre 8 y 72 caracteres") String nueva) {
     }
 
-    public record ClienteInfo(UUID id, String nombre) {
+    /** @param exigirGuiaVenta ajuste de la cuenta: la app lo usa para pedir la guía en las ventas (también sin señal). */
+    public record ClienteInfo(UUID id, String nombre, boolean exigirGuiaVenta) {
+        static ClienteInfo de(Cliente c) {
+            return new ClienteInfo(c.getId(), c.getNombre(), c.isExigirGuiaVenta());
+        }
+    }
+
+    public record AjustesCuenta(boolean exigirGuiaVenta) {
     }
 
     public record Sesion(String token, Instant expiraEn, UsuarioInfo usuario, ClienteInfo cliente) {

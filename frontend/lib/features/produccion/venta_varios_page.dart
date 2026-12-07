@@ -74,6 +74,7 @@ class _VentaVariosPageState extends State<VentaVariosPage> {
   final String _id = uuidV4();
   final _precio = TextEditingController();
   final _comprador = TextEditingController();
+  final _numeroGuia = TextEditingController();
   late final List<TextEditingController> _pesos = [for (final _ in widget.animales) TextEditingController()];
   late final List<TextEditingController> _precios = [for (final _ in widget.animales) TextEditingController()];
   late final List<bool> _incluidos = List.filled(widget.animales.length, true);
@@ -93,7 +94,7 @@ class _VentaVariosPageState extends State<VentaVariosPage> {
 
   @override
   void dispose() {
-    for (final c in [_precio, _comprador, ..._pesos, ..._precios]) {
+    for (final c in [_precio, _comprador, _numeroGuia, ..._pesos, ..._precios]) {
       c.dispose();
     }
     super.dispose();
@@ -137,6 +138,7 @@ class _VentaVariosPageState extends State<VentaVariosPage> {
       if (_modo == ModoPrecio.porKilo) 'precioKgUsd': ?precio,
       if (_comprador.text.trim().isNotEmpty) 'comprador': _comprador.text.trim(),
       'guiaId': ?widget.guia?.id,
+      if (widget.guia == null && _numeroGuia.text.trim().isNotEmpty) 'guiaMovilizacion': _numeroGuia.text.trim(),
     };
     setState(() => _enviando = true);
     try {
@@ -212,6 +214,20 @@ class _VentaVariosPageState extends State<VentaVariosPage> {
                   decoration: const InputDecoration(labelText: 'Comprador (opcional)'),
                   textCapitalization: TextCapitalization.words,
                 ),
+                if (g == null) ...[
+                  sep,
+                  TextFormField(
+                    controller: _numeroGuia,
+                    decoration: InputDecoration(
+                      labelText: widget.api.exigirGuiaVenta ? 'N° de guía SIGMAV' : 'N° de guía SIGMAV (opcional)',
+                      helperText: widget.api.exigirGuiaVenta ? 'La cuenta exige la guía en las ventas' : null,
+                    ),
+                    textCapitalization: TextCapitalization.characters,
+                    validator: (v) => widget.api.exigirGuiaVenta && (v?.trim().isEmpty ?? true)
+                        ? 'Escribe el número de la guía'
+                        : null,
+                  ),
+                ],
               ]),
             ),
             const SizedBox(height: AgroEspacio.l),

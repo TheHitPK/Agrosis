@@ -264,6 +264,7 @@ public class LoteService {
                             "El lote está en período de retiro de carne hasta el " + l.getRetiroCarneHasta()
                                     + ": no se puede vender para consumo antes de esa fecha");
                 }
+                guias.exigirSiCorresponde(l.getClienteId(), datos);
                 Object guiaId = datos.get(GuiasDeVenta.DATO_GUIA);
                 if (guiaId != null) {
                     datos.put(GuiasDeVenta.DATO_NUMERO, guias.validar(l.getClienteId(), l.getEstablecimientoId(),

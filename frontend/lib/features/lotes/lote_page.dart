@@ -743,10 +743,15 @@ class _RegistroLoteSheetState extends State<RegistroLoteSheet> {
             const SizedBox(height: AgroEspacio.s),
             TextFormField(
               controller: _guia,
-              decoration: const InputDecoration(
-                labelText: 'O solo el N° de guía (opcional)',
-                helperText: 'La guía SIGMAV es obligatoria para trasladar animales',
+              decoration: InputDecoration(
+                labelText: widget.api.exigirGuiaVenta ? 'O solo el N° de guía' : 'O solo el N° de guía (opcional)',
+                helperText: widget.api.exigirGuiaVenta
+                    ? 'La cuenta exige la guía SIGMAV en las ventas'
+                    : 'La guía SIGMAV es obligatoria para trasladar animales',
               ),
+              validator: (v) => widget.api.exigirGuiaVenta && _guiaElegida == null && (v?.trim().isEmpty ?? true)
+                  ? 'Elige la guía o escribe su número'
+                  : null,
             ),
           ],
           sep,

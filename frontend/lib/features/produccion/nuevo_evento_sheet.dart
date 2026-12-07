@@ -538,10 +538,15 @@ class _FormularioEventoState extends State<_FormularioEvento> {
             const SizedBox(height: AgroEspacio.s),
             TextFormField(
               controller: _texto2,
-              decoration: const InputDecoration(
-                labelText: 'O solo el N° de guía (opcional)',
-                helperText: 'La guía SIGMAV es obligatoria para trasladar el animal',
+              decoration: InputDecoration(
+                labelText: widget.api.exigirGuiaVenta ? 'O solo el N° de guía' : 'O solo el N° de guía (opcional)',
+                helperText: widget.api.exigirGuiaVenta
+                    ? 'La cuenta exige la guía SIGMAV en las ventas'
+                    : 'La guía SIGMAV es obligatoria para trasladar el animal',
               ),
+              validator: (v) => widget.api.exigirGuiaVenta && _guia == null && (v?.trim().isEmpty ?? true)
+                  ? 'Elige la guía o escribe su número'
+                  : null,
             ),
           ],
           separador,

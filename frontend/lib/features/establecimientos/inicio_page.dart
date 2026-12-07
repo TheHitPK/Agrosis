@@ -9,6 +9,7 @@ import '../../ui/tema.dart';
 import '../../ui/vidrio.dart';
 import '../identificacion/qr_animal.dart';
 import '../produccion/establecimiento_page.dart';
+import '../usuarios/ajustes_cuenta_page.dart';
 import '../usuarios/cambiar_clave_page.dart';
 import '../usuarios/usuarios_page.dart';
 import 'establecimiento.dart';
@@ -144,7 +145,7 @@ class _InicioPageState extends State<InicioPage> {
       SliverPadding(padding: const EdgeInsets.all(AgroEspacio.l), sliver: SliverToBoxAdapter(child: hijo));
 }
 
-enum _Cuenta { usuarios, clave, salir }
+enum _Cuenta { usuarios, ajustes, clave, salir }
 
 class _Encabezado extends StatelessWidget {
   const _Encabezado({
@@ -187,6 +188,7 @@ class _Encabezado extends StatelessWidget {
             icon: const Icon(Icons.account_circle_outlined),
             onSelected: (o) => switch (o) {
               _Cuenta.usuarios => alAbrir(UsuariosPage(sesion: sesion)),
+              _Cuenta.ajustes => alAbrir(AjustesCuentaPage(sesion: sesion)),
               _Cuenta.clave => alAbrir(CambiarClavePage(sesion: sesion)),
               _Cuenta.salir => alCerrar(),
             },
@@ -195,6 +197,11 @@ class _Encabezado extends StatelessWidget {
                 const PopupMenuItem(
                   value: _Cuenta.usuarios,
                   child: ListTile(leading: Icon(Icons.group_outlined), title: Text('Usuarios')),
+                ),
+              if (perfil.rol.administraUsuarios)
+                const PopupMenuItem(
+                  value: _Cuenta.ajustes,
+                  child: ListTile(leading: Icon(Icons.tune_rounded), title: Text('Ajustes de la cuenta')),
                 ),
               const PopupMenuItem(
                 value: _Cuenta.clave,

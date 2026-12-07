@@ -29,6 +29,25 @@ public class GuiasDeVenta {
         this.jdbc = jdbc;
     }
 
+    /**
+     * Si la cuenta exige guía en las ventas, la VENTA tiene que traer la guía
+     * registrada ({@link #DATO_GUIA}) o su número escrito ({@link #DATO_NUMERO}).
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void exigirSiCorresponde(UUID clienteId, java.util.Map<String, Object> datos) {
+        Object guia = datos.get(DATO_GUIA);
+        Object numero = datos.get(DATO_NUMERO);
+        if (guia != null || (numero != null && !numero.toString().isBlank())) {
+            return;
+        }
+        boolean exigir = jdbc.sql("SELECT exigir_guia_venta FROM cliente WHERE id = ?")
+                .param(clienteId).query(Boolean.class).optional().orElse(false);
+        if (exigir) {
+            throw invalido("La cuenta exige la guía de movilización (SIGMAV) en las ventas: "
+                    + "elige la guía registrada o escribe su número");
+        }
+    }
+
     private record Guia(String numero, UUID establecimientoId, String motivo, LocalDate emitida, LocalDate vence,
                         boolean anulada, Integer amparados) {
     }

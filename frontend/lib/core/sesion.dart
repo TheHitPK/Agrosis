@@ -44,6 +44,7 @@ class Perfil {
     required this.clienteId,
     required this.clienteNombre,
     this.debeCambiarClave = false,
+    this.exigirGuiaVenta = false,
   });
 
   factory Perfil.desdeJson(Map<String, dynamic> j) {
@@ -57,8 +58,12 @@ class Perfil {
       clienteId: c['id'] as String,
       clienteNombre: c['nombre'] as String,
       debeCambiarClave: u['debeCambiarClave'] as bool? ?? false,
+      exigirGuiaVenta: c['exigirGuiaVenta'] as bool? ?? false,
     );
   }
+
+  /// Ajuste de la cuenta: toda venta de animales o de un lote lleva la guía SIGMAV.
+  final bool exigirGuiaVenta;
 
   final String usuarioId;
   final String nombre;
@@ -162,6 +167,13 @@ class Sesion extends ChangeNotifier {
     await _almacen.delete(key: _clavePerfil);
   }
 
+  /// Ajustes de la cuenta (solo ADMIN). Lanza [ApiException] si el servidor lo rechaza.
+  Future<void> cambiarAjustes({required bool exigirGuiaVenta}) async {
+    final yo = await api.put('/api/auth/ajustes', {'exigirGuiaVenta': exigirGuiaVenta}) as Map<String, dynamic>;
+    await _almacen.write(key: _clavePerfil, value: jsonEncode(yo));
+    await _fijar(EstadoSesion.activa, Perfil.desdeJson(yo));
+  }
+
   Future<void> _guardar(Map<String, dynamic> sesion) async {
     final token = sesion['token'] as String;
     api.token = token;
@@ -177,6 +189,7 @@ class Sesion extends ChangeNotifier {
     final cambiaUsuario = p?.usuarioId != perfil?.usuarioId;
     estado = e;
     perfil = p;
+    api.exigirGuiaVenta = p?.exigirGuiaVenta ?? false;
     notifyListeners();
     if (cambiaUsuario) await offline.usar(p?.usuarioId);
   }

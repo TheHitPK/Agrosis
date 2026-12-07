@@ -37,6 +37,10 @@ public class Cliente {
     @Column(name = "creado_en", nullable = false, insertable = false, updatable = false)
     private OffsetDateTime creadoEn;
 
+    /** Toda venta de animales o de un lote necesita la guía SIGMAV. */
+    @Column(name = "exigir_guia_venta", nullable = false)
+    private boolean exigirGuiaVenta;
+
     protected Cliente() {
     }
 
@@ -53,4 +57,9 @@ public class Cliente {
     public Tipo getTipo() { return tipo; }
     public boolean isActivo() { return activo; }
     public OffsetDateTime getCreadoEn() { return creadoEn; }
+    public boolean isExigirGuiaVenta() { return exigirGuiaVenta; }
+
+    public void setExigirGuiaVenta(boolean exigir) {
+        this.exigirGuiaVenta = exigir;
+    }
 }

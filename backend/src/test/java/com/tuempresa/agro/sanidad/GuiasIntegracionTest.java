@@ -392,6 +392,45 @@ class GuiasIntegracionTest extends IntegracionBase {
         assertThat(get(t, "/api/guias/" + guiaId)).containsEntry("vendidos", 0);
     }
 
+    @Test
+    void laCuentaPuedeExigirLaGuiaEnLasVentas() {
+        // Por defecto no se exige.
+        assertThat((Map<String, Object>) get(t, "/api/auth/yo").get("cliente")).containsEntry("exigirGuiaVenta", false);
+        var perfil = http.put().uri("/api/auth/ajustes").header("Authorization", "Bearer " + t)
+                .body(Map.of("exigirGuiaVenta", true)).retrieve().body(MAPA);
+        assertThat((Map<String, Object>) perfil.get("cliente")).containsEntry("exigirGuiaVenta", true);
+        // El login lo trae (la app lo guarda con la sesión para pedirlo sin señal).
+        assertThat((Map<String, Object>) get(t, "/api/auth/yo").get("cliente")).containsEntry("exigirGuiaVenta", true);
+
+        // Sin guía: 400, en animales, en varios y en lotes.
+        String ev = "/api/animales/" + v1 + "/eventos";
+        assertThat(postFallido(t, ev, Map.of("tipo", "VENTA", "datos", Map.of("precioUsd", 900))))
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(postFallido(t, ev, Map.of("tipo", "VENTA", "datos", Map.of("guiaMovilizacion", "  "))))
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(postFallido(t, ruta("/ventas-animales"), Map.of("id", UUID.randomUUID().toString(),
+                "precioTotalUsd", 1000, "animales", List.of(Map.of("animalId", v2), Map.of("animalId", v3)))))
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+        String evLote = "/api/lotes/" + lote + "/eventos";
+        assertThat(postFallido(t, evLote, Map.of("tipo", "VENTA", "cantidad", 10))).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        // Con el número escrito o con la guía registrada, sí.
+        post(t, ev, Map.of("tipo", "VENTA", "datos", Map.of("guiaMovilizacion", "SIG-MANO")));
+        String g = UUID.randomUUID().toString();
+        post(t, ruta("/guias"), guia(g, "SIG-L", "VENTA", hoy, hoy.plusDays(3), null,
+                List.of(Map.of("loteId", lote, "cantidad", 10))));
+        post(t, evLote, ventaLote(g, 10));
+
+        // Solo el ADMIN lo cambia.
+        String email = "op+" + UUID.randomUUID() + "@x.ve";
+        var inv = post(t, "/api/usuarios", Map.of("nombre", "Operador", "email", email, "rol", "OPERADOR",
+                "establecimientoIds", List.of(finca)));
+        String op = (String) http.post().uri("/api/auth/login")
+                .body(Map.of("email", email, "password", inv.get("claveTemporal"))).retrieve().body(MAPA).get("token");
+        assertThat(estado(() -> http.put().uri("/api/auth/ajustes").header("Authorization", "Bearer " + op)
+                .body(Map.of("exigirGuiaVenta", false)).retrieve().toBodilessEntity())).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
     private String ruta(String s) {
         return "/api/establecimientos/" + finca + s;
     }

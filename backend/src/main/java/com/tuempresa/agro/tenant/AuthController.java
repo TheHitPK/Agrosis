@@ -8,7 +8,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -49,5 +51,12 @@ public class AuthController {
     @GetMapping("/yo")
     public Perfil yo(@AuthenticationPrincipal Jwt jwt) {
         return auth.perfil(UUID.fromString(jwt.getSubject()));
+    }
+
+    /** Ajustes de la cuenta: solo el ADMIN. */
+    @PutMapping("/ajustes")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Perfil ajustes(@AuthenticationPrincipal Jwt jwt, @RequestBody AuthDtos.AjustesCuenta req) {
+        return auth.cambiarAjustes(UUID.fromString(jwt.getSubject()), req);
     }
 }

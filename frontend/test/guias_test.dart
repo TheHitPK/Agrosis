@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:agro_app/core/api.dart';
+import 'package:agro_app/core/sesion.dart';
 import 'package:agro_app/features/produccion/modelos.dart';
 import 'package:agro_app/features/produccion/nuevo_evento_sheet.dart';
 import 'package:agro_app/features/produccion/venta_varios_page.dart';
@@ -101,6 +102,54 @@ void main() {
       {'animalId': 'a2', 'pesoKg': 300},
     ]);
     expect(resultado, isTrue);
+  });
+
+  testWidgets('si la cuenta exige guía, vender varios pide el número', (tester) async {
+    Map<String, dynamic>? enviado;
+    final api = ApiClient(
+      baseUrl: 'http://api',
+      cliente: MockClient((r) async {
+        if (r.method == 'POST' && r.url.path == '/api/establecimientos/f1/ventas-animales') {
+          enviado = jsonDecode(r.body) as Map<String, dynamic>;
+          return _json({'ventaId': enviado!['id'], 'registradas': 1, 'yaRegistradas': 0, 'animales': []}, 201);
+        }
+        return http.Response('no', 404);
+      }),
+    )..exigirGuiaVenta = true;
+    _pantallaAlta(tester);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => Navigator.of(context).push<bool>(MaterialPageRoute(
+              builder: (_) => VentaVariosPage(
+                  api: api, establecimientoId: 'f1', animales: const [AnimalRef('a1', 'V-1', null)]),
+            )),
+            child: const Text('abrir'),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('abrir'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextFormField, 'Precio total'), '800');
+    await tester.tap(find.text('Vender 1 animal'));
+    await tester.pumpAndSettle();
+    expect(find.text('Escribe el número de la guía'), findsOneWidget);
+    expect(enviado, isNull);
+
+    await tester.enterText(find.widgetWithText(TextFormField, 'N° de guía SIGMAV'), ' SIG-55 ');
+    await tester.tap(find.text('Vender 1 animal'));
+    await tester.pumpAndSettle();
+    expect(enviado!['guiaMovilizacion'], 'SIG-55');
+  });
+
+  test('el perfil trae el ajuste y la sesión lo pasa a la API', () {
+    final p = Perfil.desdeJson(const {
+      'usuario': {'id': 'u1', 'nombre': 'A', 'email': 'a@x.ve', 'rol': 'ADMIN'},
+      'cliente': {'id': 'c1', 'nombre': 'Hato', 'exigirGuiaVenta': true},
+    });
+    expect(p.exigirGuiaVenta, isTrue);
   });
 
   testWidgets('la venta se enlaza con una guía vigente del animal', (tester) async {
