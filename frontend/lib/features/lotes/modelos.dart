@@ -38,6 +38,7 @@ enum TipoEventoLote {
   alimento('ALIMENTO', 'Alimento', Icons.grass_rounded),
   pesada('PESADA', 'Pesada', Icons.monitor_weight_outlined),
   produccionHuevos('PRODUCCION_HUEVOS', 'Huevos', Icons.egg_outlined),
+  ventaHuevos('VENTA_HUEVOS', 'Venta de huevos', Icons.storefront_outlined),
   vacunacion('VACUNACION', 'Vacunación', Icons.vaccines_outlined),
   tratamiento('TRATAMIENTO', 'Tratamiento', Icons.medication_outlined),
   venta('VENTA', 'Venta', Icons.sell_outlined),
@@ -124,7 +125,9 @@ class IndicadoresLote {
         consumoGDia = (j['consumoGDia'] as num?)?.toDouble(),
         descartes = (j['descartes'] as num).toInt(),
         vendidos = (j['vendidos'] as num).toInt(),
-        kgVendidos = (j['kgVendidos'] as num).toDouble();
+        kgVendidos = (j['kgVendidos'] as num).toDouble(),
+        huevosVendidos = (j['huevosVendidos'] as num? ?? 0).toInt(),
+        huevosEnExistencia = (j['huevosEnExistencia'] as num? ?? 0).toInt();
 
   final double? mortalidadPct;
   final double? conversion;
@@ -137,6 +140,10 @@ class IndicadoresLote {
   final int descartes;
   final int vendidos;
   final double kgVendidos;
+  final int huevosVendidos;
+
+  /// Recogidos − rotos − vendidos.
+  final int huevosEnExistencia;
 }
 
 class EventoLote {
@@ -167,7 +174,7 @@ class EventoLote {
         TipoEventoLote.ingreso => n(cantidad ?? 0),
         TipoEventoLote.mortalidad || TipoEventoLote.descarte => n(cantidad ?? 0),
         TipoEventoLote.venta => n(cantidad ?? 0),
-        TipoEventoLote.produccionHuevos => '${formatearEntero(cantidad ?? 0)} huevos',
+        TipoEventoLote.produccionHuevos || TipoEventoLote.ventaHuevos => '${formatearEntero(cantidad ?? 0)} huevos',
         TipoEventoLote.pesada => 'Promedio ${formatearKg(kg ?? 0)}',
         TipoEventoLote.alimento => '${formatearNumero(kg ?? 0)} kg',
         TipoEventoLote.vacunacion || TipoEventoLote.tratamiento => datos['producto']?.toString() ?? '',
@@ -175,7 +182,9 @@ class EventoLote {
       },
       if (tipo == TipoEventoLote.ingreso && kg != null) 'promedio ${formatearKg(kg!)}',
       if (tipo == TipoEventoLote.venta && kg != null) '${formatearNumero(kg!)} kg',
-      if (tipo == TipoEventoLote.venta && datos['precioUsd'] != null) 'USD ${datos['precioUsd']}',
+      if ((tipo == TipoEventoLote.venta || tipo == TipoEventoLote.ventaHuevos) && datos['precioUsd'] != null)
+        'USD ${datos['precioUsd']}',
+      if (tipo == TipoEventoLote.ventaHuevos && datos['comprador'] != null) datos['comprador'].toString(),
       if (tipo == TipoEventoLote.pesada && cantidad != null) 'muestra de $cantidad',
       if (tipo == TipoEventoLote.mortalidad && datos['causa'] != null) datos['causa'].toString(),
       if (tipo == TipoEventoLote.descarte && datos['motivo'] != null) datos['motivo'].toString(),

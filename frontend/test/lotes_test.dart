@@ -89,6 +89,60 @@ void main() {
     expect(find.textContaining('20 aves · Calor'), findsOneWidget);
   });
 
+  testWidgets('vende huevos sin pasar de los que hay recogidos', (tester) async {
+    Map<String, dynamic>? enviado;
+    Map<String, dynamic> postura() {
+      final d = _detalle(actual: 100, muertes: 0);
+      return {
+        ...d,
+        'lote': {...d['lote'] as Map, 'especieId': 5, 'especie': 'Gallina ponedora', 'proposito': 'POSTURA'},
+        'indicadores': {...d['indicadores'] as Map, 'huevosTotal': 600, 'huevosEnExistencia': 580},
+      };
+    }
+
+    final api = ApiClient(
+      baseUrl: 'http://api',
+      cliente: MockClient((r) async {
+        if (r.method == 'GET' && r.url.path == '/api/lotes/l1') return _json(postura());
+        if (r.method == 'POST' && r.url.path == '/api/lotes/l1/eventos') {
+          enviado = jsonDecode(r.body) as Map<String, dynamic>;
+          return _json(postura(), 201);
+        }
+        return http.Response('no', 404);
+      }),
+    );
+    final sesion = Sesion(api, local: AlmacenMemoria())
+      ..perfil = const Perfil(
+        usuarioId: 'u1', nombre: 'Titular', email: 'yo@x.ve', rol: Rol.admin, clienteId: 'c1', clienteNombre: 'Hato',
+      );
+
+    await tester.binding.setSurfaceSize(const Size(500, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: LotePage(sesion: sesion, loteId: 'l1')));
+    await tester.pumpAndSettle();
+    expect(find.text('580 sin vender'), findsOneWidget);
+
+    await tester.tap(find.text('Registrar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Venta de huevos'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextFormField, 'Huevos vendidos'), '600');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Precio total'), '90');
+    await tester.tap(find.text('Guardar'));
+    await tester.pumpAndSettle();
+    expect(find.text('Hay 580 huevos recogidos sin vender'), findsOneWidget);
+    expect(enviado, isNull);
+
+    await tester.enterText(find.widgetWithText(TextFormField, 'Huevos vendidos'), '360');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Precio total'), '54');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Comprador (opcional)'), 'Bodega');
+    await tester.tap(find.text('Guardar'));
+    await tester.pumpAndSettle();
+    expect(enviado!['tipo'], 'VENTA_HUEVOS');
+    expect(enviado!['cantidad'], 360);
+    expect(enviado!['datos'], {'precioUsd': 54, 'comprador': 'Bodega'});
+  });
+
   testWidgets('la ficha del lote muestra el costo y el resultado', (tester) async {
     final api = ApiClient(
       baseUrl: 'http://api',

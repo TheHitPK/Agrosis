@@ -10,6 +10,7 @@ import '../../ui/tarjeta_indicador.dart';
 import '../../ui/tema.dart';
 import '../../ui/vidrio.dart';
 import '../establecimientos/establecimiento.dart';
+import '../lotes/lote_page.dart';
 import '../produccion/animal_page.dart';
 import 'gasto_detalle_sheet.dart';
 import 'modelos.dart';
@@ -630,13 +631,25 @@ class _VentasTabState extends State<_VentasTab> with _Recargable<_VentasTab, Lis
     return [for (final v in r) Venta.desdeJson(v as Map<String, dynamic>)];
   }
 
-  void _abrirAnimal(Venta v) {
+  void _abrir(Venta v) {
+    if (v.loteId != null) {
+      Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => LotePage(sesion: widget.sesion, loteId: v.loteId!),
+      ));
+      return;
+    }
     final finca = widget.fincas.where((f) => f.id == v.establecimientoId).firstOrNull;
     if (finca == null) return;
     Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => AnimalPage(sesion: widget.sesion, animalId: v.animalId, establecimiento: finca),
+      builder: (_) => AnimalPage(sesion: widget.sesion, animalId: v.animalId!, establecimiento: finca),
     ));
   }
+
+  static String _titulo(Venta v) => switch (v.tipo) {
+        TipoVenta.animal => v.nombreAnimal == null ? v.identificacion : '${v.identificacion} · ${v.nombreAnimal}',
+        TipoVenta.lote => 'Lote ${v.identificacion} · ${formatearNumero(v.cantidad, decimales: 0)} cabezas',
+        TipoVenta.huevos => 'Lote ${v.identificacion} · ${formatearNumero(v.cantidad, decimales: 0)} huevos',
+      };
 
   @override
   Widget build(BuildContext context) => envolver((lista) {
@@ -644,24 +657,33 @@ class _VentasTabState extends State<_VentasTab> with _Recargable<_VentasTab, Lis
         final esquema = Theme.of(context).colorScheme;
         final total = lista.fold<double>(0, (s, v) => s + (v.precioUsd ?? 0));
         final kg = lista.fold<double>(0, (s, v) => s + (v.pesoKg ?? 0));
+        final cabezas = lista.where((v) => v.tipo != TipoVenta.huevos).fold<int>(0, (s, v) => s + v.cantidad);
+        final huevos = lista.where((v) => v.tipo == TipoVenta.huevos).fold<int>(0, (s, v) => s + v.cantidad);
         return ListView(
           padding: const EdgeInsets.fromLTRB(AgroEspacio.l, AgroEspacio.m, AgroEspacio.l, 112),
           children: [
-            Text('Últimos 12 meses · ${lista.length} cabezas · ${formatearNumero(kg)} kg · USD ${formatearMonto(total)}',
+            Text(
+                [
+                  'Últimos 12 meses',
+                  '${formatearNumero(cabezas, decimales: 0)} cabezas',
+                  '${formatearNumero(kg)} kg',
+                  if (huevos > 0) '${formatearNumero(huevos, decimales: 0)} huevos',
+                  'USD ${formatearMonto(total)}',
+                ].join(' · '),
                 style: t.bodyMedium?.copyWith(color: esquema.onSurfaceVariant)),
             const SizedBox(height: AgroEspacio.s),
             if (lista.isEmpty)
               const PanelEstado(
                 icono: Icons.sell_outlined,
                 titulo: 'Sin ventas registradas',
-                texto: 'Las ventas se registran desde la ficha de cada animal con el evento "Venta" '
-                    '(precio, peso, comprador y guía SIGMAV).',
+                texto: 'Las ventas se registran desde la ficha de cada animal o lote con el registro "Venta" '
+                    '(precio, peso, comprador y guía SIGMAV) y, en postura, con "Venta de huevos".',
               ),
             for (final v in lista)
               Padding(
                 padding: const EdgeInsets.only(bottom: AgroEspacio.s),
                 child: FilaTranslucida(
-                  alTocar: () => _abrirAnimal(v),
+                  alTocar: () => _abrir(v),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: AgroEspacio.m, vertical: 12),
                     child: Row(
@@ -669,14 +691,15 @@ class _VentasTabState extends State<_VentasTab> with _Recargable<_VentasTab, Lis
                         CircleAvatar(
                           radius: 20,
                           backgroundColor: esquema.primary.withValues(alpha: 0.12),
-                          child: Icon(Icons.sell_outlined, color: esquema.primary, size: 20),
+                          child: Icon(v.tipo == TipoVenta.huevos ? Icons.egg_outlined : Icons.sell_outlined,
+                              color: esquema.primary, size: 20),
                         ),
                         const SizedBox(width: AgroEspacio.m),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(v.nombreAnimal == null ? v.identificacion : '${v.identificacion} · ${v.nombreAnimal}',
+                              Text(_titulo(v),
                                   style: t.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
                               Text(
                                 [

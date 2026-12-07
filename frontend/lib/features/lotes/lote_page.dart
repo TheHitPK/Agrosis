@@ -80,7 +80,8 @@ class _LotePageState extends State<LotePage> {
       useSafeArea: true,
       showDragHandle: true,
       constraints: const BoxConstraints(maxWidth: 600),
-      builder: (_) => RegistroLoteSheet(api: widget.sesion.api, lote: d.lote),
+      builder: (_) => RegistroLoteSheet(
+          api: widget.sesion.api, lote: d.lote, huevosEnExistencia: d.indicadores.huevosEnExistencia),
     );
     if (r == null || !mounted) return;
     setState(() {
@@ -147,7 +148,8 @@ class _LotePageState extends State<LotePage> {
         return PantallaHierbas(
           titulo: d?.lote.codigo ?? 'Lote',
           subtitulo: d?.lote.detalle,
-          botonFlotante: d != null && d.lote.activo && puedeEscribir
+          // Cerrado el lote, todavía se venden los huevos que quedaron.
+          botonFlotante: d != null && (d.lote.activo || d.indicadores.huevosEnExistencia > 0) && puedeEscribir
               ? FloatingActionButton.extended(
                   onPressed: () => _registrar(d),
                   icon: const Icon(Icons.add),
@@ -267,6 +269,8 @@ class _Contenido extends StatelessWidget {
                         '${i.kgVendidos > 0 ? ' · ${formatearNumero(i.kgVendidos, decimales: 0)} kg' : ''}'),
                   if (i.descartes > 0) Etiqueta('${formatearEntero(i.descartes)} descartados'),
                   if (i.huevosTotal > 0) Etiqueta('${formatearEntero(i.huevosTotal)} huevos', icono: Icons.egg_outlined),
+                  if (i.huevosVendidos > 0) Etiqueta('${formatearEntero(i.huevosVendidos)} huevos vendidos'),
+                  if (i.huevosEnExistencia > 0) Etiqueta('${formatearEntero(i.huevosEnExistencia)} sin vender'),
                 ]),
               ],
               if (l.retiroCarneHasta != null) ...[
@@ -333,10 +337,13 @@ class _Contenido extends StatelessWidget {
 
 /// Registro sobre un lote. Devuelve el lote recalculado, o null si se canceló o quedó en cola.
 class RegistroLoteSheet extends StatefulWidget {
-  const RegistroLoteSheet({super.key, required this.api, required this.lote});
+  const RegistroLoteSheet({super.key, required this.api, required this.lote, this.huevosEnExistencia = 0});
 
   final ApiClient api;
   final Lote lote;
+
+  /// Huevos recogidos (sin los rotos) que todavía no se vendieron.
+  final int huevosEnExistencia;
 
   @override
   State<RegistroLoteSheet> createState() => _RegistroLoteSheetState();
@@ -353,7 +360,7 @@ class _RegistroLoteSheetState extends State<RegistroLoteSheet> {
   final _observacion = TextEditingController();
   final String _id = uuidV4();
 
-  late TipoEventoLote _tipo = TipoEventoLote.mortalidad;
+  late TipoEventoLote _tipo = widget.lote.activo ? TipoEventoLote.mortalidad : TipoEventoLote.ventaHuevos;
   DateTime _fecha = DateTime.now();
   List<Producto>? _productos;
   String? _productoId;
@@ -363,9 +370,11 @@ class _RegistroLoteSheetState extends State<RegistroLoteSheet> {
   Lote get _l => widget.lote;
   bool get _postura => _l.proposito == PropositoLote.postura;
 
+  bool _esDeHuevos(TipoEventoLote t) => t == TipoEventoLote.produccionHuevos || t == TipoEventoLote.ventaHuevos;
+
   List<TipoEventoLote> get _tipos => [
         for (final t in TipoEventoLote.values)
-          if (t.usuario && (t != TipoEventoLote.produccionHuevos || _postura)) t,
+          if (t.usuario && (!_esDeHuevos(t) || _postura) && (_l.activo || t == TipoEventoLote.ventaHuevos)) t,
       ];
 
   @override
@@ -404,6 +413,7 @@ class _RegistroLoteSheetState extends State<RegistroLoteSheet> {
         TipoEventoLote.descarte => {'motivo': ?_textoLimpio},
         TipoEventoLote.alimento => {'alimento': ?_textoLimpio},
         TipoEventoLote.produccionHuevos => {'rotos': ?leerNumero(_numero.text)?.round()},
+        TipoEventoLote.ventaHuevos => {'precioUsd': ?leerNumero(_numero.text), 'comprador': ?_textoLimpio},
         TipoEventoLote.venta => {
             'precioUsd': ?leerNumero(_numero.text),
             'comprador': ?_textoLimpio,
@@ -424,7 +434,7 @@ class _RegistroLoteSheetState extends State<RegistroLoteSheet> {
         _tipo.etiqueta,
         _l.codigo,
         if (cantidad != null)
-          _tipo == TipoEventoLote.produccionHuevos
+          _esDeHuevos(_tipo)
               ? '${formatearEntero(cantidad)} huevos'
               : '${formatearEntero(cantidad)} ${nombreAnimales(_l.especieId, cantidad: cantidad)}',
         if (kg != null) _tipo == TipoEventoLote.pesada ? formatearKg(kg) : '${formatearNumero(kg)} kg',
@@ -437,6 +447,10 @@ class _RegistroLoteSheetState extends State<RegistroLoteSheet> {
     final kg = leerNumero(_kg.text);
     if (_tipo.esSalida && cantidad != null && cantidad > _l.cantidadActual) {
       setState(() => _error = 'El lote tiene ${formatearEntero(_l.cantidadActual)} ${_l.animales}');
+      return;
+    }
+    if (_tipo == TipoEventoLote.ventaHuevos && cantidad != null && cantidad > widget.huevosEnExistencia) {
+      setState(() => _error = 'Hay ${formatearEntero(widget.huevosEnExistencia)} huevos recogidos sin vender');
       return;
     }
     setState(() => _enviando = true);
@@ -605,6 +619,29 @@ class _RegistroLoteSheetState extends State<RegistroLoteSheet> {
               ),
             ),
           ]),
+          sep,
+        ];
+      case TipoEventoLote.ventaHuevos:
+        return [
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: cantidad('Huevos vendidos', sufijo: 'huevos')),
+            const SizedBox(width: AgroEspacio.m),
+            Expanded(
+              child: TextFormField(
+                controller: _numero,
+                decoration: const InputDecoration(labelText: 'Precio total', prefixText: 'USD '),
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                validator: (v) => _decimal(v, requerido: true, mensaje: 'Indica el precio'),
+              ),
+            ),
+          ]),
+          const SizedBox(height: AgroEspacio.xs),
+          Text(
+            'Sin vender: ${formatearEntero(widget.huevosEnExistencia)} huevos · un cartón son 30',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+          ),
+          sep,
+          texto('Comprador (opcional)'),
           sep,
         ];
       case TipoEventoLote.venta:

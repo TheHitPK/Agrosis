@@ -172,7 +172,7 @@ class PanelEconomiaLote extends StatelessWidget {
             runSpacing: AgroEspacio.m,
             children: [
               _Cifra('Costo total', usd(e.costoTotalUsd)),
-              _Cifra('Vendido', usd(e.ventasUsd)),
+              _Cifra('Vendido', usd(e.ventasUsd + e.ventasHuevosUsd)),
               if (!cerrado) _Cifra('Vale en pie', e.valorEnPieUsd == null ? 'Sin datos' : usd(e.valorEnPieUsd!)),
               _Cifra(
                 etiquetaResultado,
@@ -191,6 +191,14 @@ class PanelEconomiaLote extends StatelessWidget {
           if (e.costoPorAnimalUsd != null) _Linea('Costo por animal que entró', usd(e.costoPorAnimalUsd!)),
           if (e.costoKgUsd != null) _Linea('Costo por kg producido', '${formatearMonto(e.costoKgUsd!)} USD/kg'),
           if (e.precioKgUsd != null) _Linea('Precio del kilo vendido', '${formatearMonto(e.precioKgUsd!)} USD/kg'),
+          if (e.ventasHuevosUsd > 0) ...[
+            _Linea('Ventas de animales', usd(e.ventasUsd)),
+            _Linea('Ventas de huevos', usd(e.ventasHuevosUsd)),
+          ],
+          if (e.costoPorHuevoUsd != null)
+            _Linea('Costo por huevo', '${formatearNumero(e.costoPorHuevoUsd!, decimales: 3)} USD'),
+          if (e.precioHuevoUsd != null)
+            _Linea('Precio del huevo vendido', '${formatearNumero(e.precioHuevoUsd!, decimales: 3)} USD'),
           for (final a in e.avisos)
             Padding(
               padding: const EdgeInsets.only(top: AgroEspacio.xs),

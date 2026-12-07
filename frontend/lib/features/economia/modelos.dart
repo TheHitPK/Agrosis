@@ -34,6 +34,9 @@ class EconomiaLote {
         costoPorAnimalUsd = _n(j['costoPorAnimalUsd']),
         costoKgUsd = _n(j['costoKgUsd']),
         ventasUsd = _n(j['ventasUsd'])!,
+        ventasHuevosUsd = _n(j['ventasHuevosUsd']) ?? 0,
+        costoPorHuevoUsd = _n(j['costoPorHuevoUsd']),
+        precioHuevoUsd = _n(j['precioHuevoUsd']),
         precioKgUsd = _n(j['precioKgUsd']),
         valorEnPieUsd = _n(j['valorEnPieUsd']),
         resultadoUsd = _n(j['resultadoUsd']),
@@ -50,6 +53,9 @@ class EconomiaLote {
   final double? costoPorAnimalUsd;
   final double? costoKgUsd;
   final double ventasUsd;
+  final double ventasHuevosUsd;
+  final double? costoPorHuevoUsd;
+  final double? precioHuevoUsd;
   final double? precioKgUsd;
 
   /// 0 si el lote cerró; null si falta la pesada o el precio del kilo.
