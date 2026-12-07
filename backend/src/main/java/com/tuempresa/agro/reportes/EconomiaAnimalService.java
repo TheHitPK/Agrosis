@@ -249,6 +249,28 @@ public class EconomiaAnimalService {
                 })
                 .list();
 
+        // Historial de rodeos (mismas reglas que ProyeccionAnimal): el alta con rodeo, cada cambio
+        // de rodeo y cada traslado (que deja el rodeo de destino o ninguno). Sin los anulados.
+        jdbc.sql("""
+                SELECT e.animal_id, e.fecha, e.datos ->> 'rodeoId'
+                FROM evento_animal e
+                WHERE e.cliente_id = :c AND e.animal_id IN\s""" + PRESENTES + """
+
+                  AND (e.tipo IN ('CAMBIO_RODEO', 'TRASLADO')
+                       OR (e.tipo IN ('NACIMIENTO', 'INGRESO') AND e.datos ->> 'rodeoId' IS NOT NULL))
+                  AND NOT EXISTS (SELECT 1 FROM evento_animal x
+                                  WHERE x.cliente_id = e.cliente_id AND x.animal_id = e.animal_id
+                                    AND x.tipo = 'ANULACION' AND x.datos ->> 'eventoId' = e.id::text)
+                ORDER BY e.fecha, e.registrado_en
+                """).param("c", clienteId).param("f", establecimientoId).param("fs", establecimientoId.toString())
+                .query((rs, i) -> {
+                    String rodeo = rs.getString(3);
+                    return c.rodeos.computeIfAbsent(rs.getObject(1, UUID.class), k -> new ArrayList<>())
+                            .add(new EnRodeo(dia(rs.getObject(2, OffsetDateTime.class).toInstant()),
+                                    rodeo == null ? null : UUID.fromString(rodeo)));
+                })
+                .list();
+
         // Sanidad aplicada (sin las aplicaciones anuladas), en cualquier finca: es del animal.
         jdbc.sql("""
                 SELECT e.animal_id, sum((e.datos ->> 'costoUsd')::numeric)
@@ -329,6 +351,10 @@ public class EconomiaAnimalService {
     private record Tramo(UUID finca, LocalDate desde, LocalDate hastaExcl) {
     }
 
+    /** Desde ese día el animal está en {@code rodeo} (null = sin rodeo). */
+    private record EnRodeo(LocalDate dia, UUID rodeo) {
+    }
+
     /** Estado intermedio del cálculo de una finca. */
     private static final class Calculo {
         final LocalDate hoy;
@@ -343,6 +369,8 @@ public class EconomiaAnimalService {
         final Map<UUID, UUID> fincaAlta = new HashMap<>();
         final Map<UUID, BigDecimal> sanidad = new HashMap<>();
         final Map<UUID, BigDecimal> venta = new HashMap<>();
+        /** Cambios de rodeo de cada animal, en orden. */
+        final Map<UUID, List<EnRodeo>> rodeos = new HashMap<>();
         /** Parte de los gastos de cada animal, por categoría (sin redondear). */
         final Map<UUID, Map<CategoriaGasto, BigDecimal>> parte = new HashMap<>();
         /** Gastos a repartir: mes → rodeo (o {@link #FINCA}) → categoría. */
@@ -388,9 +416,29 @@ public class EconomiaAnimalService {
             parte.computeIfAbsent(animalId, k -> new EnumMap<>(CategoriaGasto.class)).merge(cat, monto, BigDecimal::add);
         }
 
+        /** Días [desde, hasta) que el animal pasó en {@code rodeoId}, según su historial de rodeos. */
+        List<Tramo> enRodeo(Animal a, UUID rodeoId) {
+            List<Tramo> tramos = new ArrayList<>();
+            UUID actual = null;
+            LocalDate desde = desde(a);
+            for (EnRodeo r : rodeos.getOrDefault(a.getId(), List.of())) {
+                LocalDate dia = r.dia().isBefore(desde(a)) ? desde(a) : r.dia();
+                if (rodeoId.equals(actual) && dia.isAfter(desde)) {
+                    tramos.add(new Tramo(rodeoId, desde, dia));
+                }
+                actual = r.rodeo();
+                desde = dia;
+            }
+            if (rodeoId.equals(actual)) {
+                tramos.add(new Tramo(rodeoId, desde, hastaExcl(a)));
+            }
+            return tramos;
+        }
+
         /**
          * Reparte cada mes por días-animal: lo de la finca entre todo el hato y lo
-         * de un rodeo entre los animales de ese rodeo (su rodeo actual o el último).
+         * de un rodeo entre los animales que estuvieron en ese rodeo ese mes, por
+         * los días que estuvieron (historial de rodeos).
          */
         void repartir() {
             porMes.forEach((mes, porDestino) -> porDestino.forEach((destino, porCategoria) ->
@@ -402,13 +450,22 @@ public class EconomiaAnimalService {
             Map<UUID, Long> dias = new HashMap<>();
             long total = 0;
             for (Animal a : presentes) {
-                if (rodeoId != null && !rodeoId.equals(a.getRodeoId())) {
-                    continue;
-                }
+                List<Tramo> enRodeo = rodeoId == null ? null : enRodeo(a, rodeoId);
                 long d = 0;
                 for (Tramo t : tramos(a)) {
-                    if (t.finca().equals(finca)) {
+                    if (!t.finca().equals(finca)) {
+                        continue;
+                    }
+                    if (enRodeo == null) {
                         d += solape(t.desde(), t.hastaExcl(), mes, finMes);
+                        continue;
+                    }
+                    for (Tramo r : enRodeo) {
+                        LocalDate ini = max(t.desde(), r.desde());
+                        LocalDate fin = min(t.hastaExcl(), r.hastaExcl());
+                        if (ini.isBefore(fin)) {
+                            d += solape(ini, fin, mes, finMes);
+                        }
                     }
                 }
                 if (d > 0) {
@@ -513,6 +570,14 @@ public class EconomiaAnimalService {
         LocalDate ini = a1.isAfter(b1) ? a1 : b1;
         LocalDate fin = a2.isBefore(b2) ? a2 : b2;
         return Math.max(0, ChronoUnit.DAYS.between(ini, fin));
+    }
+
+    private static LocalDate max(LocalDate a, LocalDate b) {
+        return a.isAfter(b) ? a : b;
+    }
+
+    private static LocalDate min(LocalDate a, LocalDate b) {
+        return a.isBefore(b) ? a : b;
     }
 
     private Animal buscar(UUID animalId) {

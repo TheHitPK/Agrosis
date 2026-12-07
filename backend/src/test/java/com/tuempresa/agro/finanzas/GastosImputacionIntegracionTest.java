@@ -107,6 +107,43 @@ class GastosImputacionIntegracionTest extends IntegracionBase {
     }
 
     @Test
+    void loDeUnRodeoSeRepartePorDondeEstabaCadaAnimalEseMes() {
+        // Mes pasado completo: A estuvo en Ceba todo el mes; B entró el día 11. Hoy A ya está en otro rodeo.
+        LocalDate mesPasado = LocalDate.now(Periodo.ZONA).withDayOfMonth(1).minusMonths(1);
+        int largo = mesPasado.lengthOfMonth();
+        String cria = (String) post(t, ruta("/rodeos"), Map.of("nombre", "Cría", "proposito", "CRIA")).get("id");
+        post(t, "/api/animales/" + vacaB + "/eventos", Map.of("id", UUID.randomUUID().toString(),
+                "tipo", "CAMBIO_RODEO", "fecha", mediodia(mesPasado.plusDays(10)), "datos", Map.of("rodeoId", rodeo)));
+        post(t, "/api/animales/" + vacaA + "/eventos", Map.of("id", UUID.randomUUID().toString(),
+                "tipo", "CAMBIO_RODEO", "fecha", Instant.now().toString(), "datos", Map.of("rodeoId", cria)));
+
+        Map<String, Object> g = gasto(false, null, List.of(linea("Sal mineral", "ALIMENTO", 100, "RODEO", rodeo)));
+        g.put("fecha", mesPasado.plusDays(20).toString());
+        post(t, "/api/finanzas/gastos", g);
+
+        // Días en Ceba ese mes: A = largo, B = largo − 10. Antes iba todo a B (el rodeo actual).
+        double total = largo + (largo - 10);
+        assertThat(num(get(t, "/api/animales/" + vacaA + "/economia"), "gastosFincaUsd"))
+                .isCloseTo(100 * largo / total, org.assertj.core.data.Offset.offset(0.01));
+        assertThat(num(get(t, "/api/animales/" + vacaB + "/economia"), "gastosFincaUsd"))
+                .isCloseTo(100 * (largo - 10) / total, org.assertj.core.data.Offset.offset(0.01));
+        assertThat(num(get(t, ruta("/economia")), "gastosSinRepartirUsd")).isZero();
+
+        // Si se anula el cambio de B, la sal es toda de A.
+        Map<String, Object> ficha = get(t, "/api/animales/" + vacaB);
+        String cambio = ((List<Map<String, Object>>) ficha.get("eventos")).stream()
+                .filter(e -> "CAMBIO_RODEO".equals(e.get("tipo"))).findFirst().orElseThrow().get("id").toString();
+        post(t, "/api/animales/" + vacaB + "/eventos", Map.of("id", UUID.randomUUID().toString(),
+                "tipo", "ANULACION", "datos", Map.of("eventoId", cambio)));
+        assertThat(num(get(t, "/api/animales/" + vacaA + "/economia"), "gastosFincaUsd")).isEqualTo(100.0);
+        assertThat(num(get(t, "/api/animales/" + vacaB + "/economia"), "gastosFincaUsd")).isZero();
+    }
+
+    private static String mediodia(LocalDate d) {
+        return d.atTime(12, 0).atZone(Periodo.ZONA).toInstant().toString();
+    }
+
+    @Test
     void costoYResultadoDelLote() {
         post(t, "/api/finanzas/gastos", gasto(false, null, List.of(
                 linea("500 pollitos", "COMPRA_ANIMALES", 400, "LOTE", lote),
