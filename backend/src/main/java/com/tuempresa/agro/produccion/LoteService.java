@@ -57,7 +57,7 @@ public class LoteService {
     private static final Map<Tipo, Set<String>> DATOS_PERMITIDOS = Map.ofEntries(
             Map.entry(Tipo.MORTALIDAD, Set.of("causa")),
             Map.entry(Tipo.DESCARTE, Set.of("motivo")),
-            Map.entry(Tipo.VENTA, Set.of("precioUsd", "comprador", "guiaMovilizacion")),
+            Map.entry(Tipo.VENTA, Set.of("precioUsd", "comprador", GuiasDeVenta.DATO_NUMERO, GuiasDeVenta.DATO_GUIA)),
             Map.entry(Tipo.ALIMENTO, Set.of("alimento")),
             Map.entry(Tipo.PRODUCCION_HUEVOS, Set.of("rotos")),
             Map.entry(Tipo.VACUNACION, DATOS_APLICACION),
@@ -71,11 +71,13 @@ public class LoteService {
     private final RazaRepository razas;
     private final JdbcClient jdbc;
     private final ImputacionGastos imputacion;
+    private final GuiasDeVenta guias;
     private final EntityManager em;
 
     public LoteService(AccesoEstablecimiento acceso, LoteRepository lotes, EventoLoteRepository eventos,
                        EspecieRepository especies, RazaRepository razas, JdbcClient jdbc,
-                       ImputacionGastos imputacion, EntityManager em) {
+                       ImputacionGastos imputacion, GuiasDeVenta guias, EntityManager em) {
+        this.guias = guias;
         this.acceso = acceso;
         this.lotes = lotes;
         this.eventos = eventos;
@@ -230,6 +232,11 @@ public class LoteService {
                     throw new ResponseStatusException(HttpStatus.CONFLICT,
                             "El lote está en período de retiro de carne hasta el " + l.getRetiroCarneHasta()
                                     + ": no se puede vender para consumo antes de esa fecha");
+                }
+                Object guiaId = datos.get(GuiasDeVenta.DATO_GUIA);
+                if (guiaId != null) {
+                    datos.put(GuiasDeVenta.DATO_NUMERO, guias.validar(l.getClienteId(), l.getEstablecimientoId(),
+                            guiaId.toString(), null, l.getId(), r.cantidad(), dia));
                 }
             }
             case VACUNACION, TRATAMIENTO -> aplicarProducto(l, datos, fecha);

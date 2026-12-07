@@ -15,7 +15,7 @@ import jakarta.persistence.Table;
 @Table(name = "archivo")
 public class Archivo {
 
-    public enum Proposito { FOTO_ANIMAL, FACTURA, FOTO_PESO }
+    public enum Proposito { FOTO_ANIMAL, FACTURA, FOTO_PESO, GUIA }
 
     @Id
     private UUID id;

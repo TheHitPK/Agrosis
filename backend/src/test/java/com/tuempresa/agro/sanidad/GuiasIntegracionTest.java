@@ -1,0 +1,238 @@
+package com.tuempresa.agro.sanidad;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.util.LinkedMultiValueMap;
+
+import com.tuempresa.agro.IntegracionBase;
+import com.tuempresa.agro.reportes.Periodo;
+
+/** Guías de movilización (SIGMAV) y su enlace con la venta de animales y lotes. */
+@SuppressWarnings("unchecked")
+class GuiasIntegracionTest extends IntegracionBase {
+
+    String t;
+    String finca;
+    String v1;
+    String v2;
+    String v3;
+    String lote;
+    LocalDate hoy;
+
+    @BeforeEach
+    void preparar() {
+        t = tokenNuevoCliente("Hato Guías");
+        finca = (String) post(t, "/api/establecimientos", Map.of("nombre", "La Guía")).get("id");
+        hoy = LocalDate.now(Periodo.ZONA);
+        Instant hace30 = Instant.now().minus(30, ChronoUnit.DAYS);
+        v1 = animal("V-1", hace30);
+        v2 = animal("V-2", hace30);
+        v3 = animal("V-3", hace30);
+        lote = UUID.randomUUID().toString();
+        post(t, ruta("/lotes"), Map.of("id", lote, "codigo", "G1-L1", "especieId", 6, "proposito", "ENGORDE",
+                "fechaIngreso", hace30.toString(), "cantidad", 500));
+    }
+
+    @Test
+    void laVentaSeEnlazaConLaGuiaQueLaAmpara() {
+        String id = UUID.randomUUID().toString();
+        Map<String, Object> pedido = guia(id, "sig-001", "VENTA", hoy.minusDays(1), hoy.plusDays(2),
+                List.of(v1, v2), List.of(Map.of("loteId", lote, "cantidad", 300)));
+        pedido.put("destinoRif", "j123456789");
+        pedido.put("placa", "a12bc3d");
+        pedido.put("certificados", List.of(Map.of("tipo", "BRUCELOSIS", "numero", "B-77",
+                "fecha", hoy.minusDays(20).toString())));
+        var g = post(t, ruta("/guias"), pedido);
+        assertThat(g).containsEntry("numero", "SIG-001").containsEntry("estado", "VIGENTE")
+                .containsEntry("destinoRif", "J-12345678-9").containsEntry("placa", "A12BC3D");
+        assertThat(num(g, "cabezas")).isEqualTo(302.0);
+        assertThat((List<?>) g.get("animales")).hasSize(2);
+        assertThat((List<Map<String, Object>>) g.get("certificados")).singleElement()
+                .satisfies(c -> assertThat(c).containsEntry("tipo", "BRUCELOSIS").containsEntry("numero", "B-77"));
+
+        // Reenviar la misma guía (sin señal) no la duplica; otro id con el mismo número sí choca.
+        post(t, ruta("/guias"), pedido);
+        assertThat(getLista(t, ruta("/guias"))).hasSize(1);
+        assertThat(postFallido(t, ruta("/guias"), guia(UUID.randomUUID().toString(), "SIG-001", "VENTA",
+                hoy, hoy, List.of(v3), null))).isEqualTo(HttpStatus.CONFLICT);
+
+        // Para elegir la guía al vender: solo las que amparan a ese animal.
+        assertThat(getLista(t, ruta("/guias?animalId=" + v2))).singleElement()
+                .satisfies(x -> assertThat(x).containsEntry("id", id));
+        assertThat(getLista(t, ruta("/guias?animalId=" + v3))).isEmpty();
+        assertThat(getLista(t, ruta("/guias?loteId=" + lote))).hasSize(1);
+
+        // Venta de V-1 con la guía: el historial guarda el número.
+        var ficha = post(t, "/api/animales/" + v1 + "/eventos", venta(id, null));
+        Map<String, Object> ev = ((List<Map<String, Object>>) ficha.get("eventos")).getFirst();
+        assertThat((Map<String, Object>) ev.get("datos")).containsEntry("guiaMovilizacion", "SIG-001")
+                .containsEntry("guiaId", id);
+        // V-3 no está en la guía.
+        assertThat(postFallido(t, "/api/animales/" + v3 + "/eventos", venta(id, null)))
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+        // Las ventas de finanzas muestran la guía.
+        assertThat(getLista(t, "/api/finanzas/ventas?establecimientoId=" + finca)).singleElement()
+                .satisfies(v -> assertThat(v).containsEntry("guiaMovilizacion", "SIG-001"));
+
+        // Lote: la guía ampara 300; se venden 200, después 150 no caben, 100 sí.
+        String ev2 = "/api/lotes/" + lote + "/eventos";
+        post(t, ev2, ventaLote(id, 200));
+        assertThat(postFallido(t, ev2, ventaLote(id, 150))).isEqualTo(HttpStatus.CONFLICT);
+        post(t, ev2, ventaLote(id, 100));
+
+        var d = get(t, "/api/guias/" + id);
+        assertThat(num(d, "vendidos")).isEqualTo(301.0);
+        assertThat((List<Map<String, Object>>) d.get("animales"))
+                .extracting(a -> ((Map<String, Object>) a.get("animal")).get("identificacion") + ":" + a.get("vendido"))
+                .containsExactly("V-1:true", "V-2:false");
+        assertThat((List<Map<String, Object>>) d.get("lotes")).singleElement()
+                .satisfies(l -> assertThat(l).containsEntry("codigo", "G1-L1").containsEntry("vendidos", 300));
+
+        // Con ventas registradas no se anula.
+        assertThat(postFallido(t, "/api/guias/" + id + "/anular", Map.of("motivo", "x")))
+                .isEqualTo(HttpStatus.CONFLICT);
+
+        // Vendido todo lo amparado: la guía queda USADA.
+        post(t, "/api/animales/" + v2 + "/eventos", venta(id, null));
+        assertThat(get(t, "/api/guias/" + id)).containsEntry("estado", "USADA");
+    }
+
+    @Test
+    void vencimientoAnulacionYValidaciones() {
+        // Vencida: la venta de hoy no entra, la de un día dentro de la vigencia sí.
+        String vieja = UUID.randomUUID().toString();
+        post(t, ruta("/guias"), guia(vieja, "SIG-OLD", "BENEFICIO", hoy.minusDays(10), hoy.minusDays(5),
+                List.of(v1, v2), null));
+        assertThat(getLista(t, ruta("/guias"))).singleElement()
+                .satisfies(g -> assertThat(g).containsEntry("estado", "VENCIDA"));
+        assertThat(postFallido(t, "/api/animales/" + v1 + "/eventos", venta(vieja, null)))
+                .isEqualTo(HttpStatus.CONFLICT);
+        post(t, "/api/animales/" + v1 + "/eventos",
+                venta(vieja, hoy.minusDays(7).atTime(10, 0).atZone(Periodo.ZONA).toInstant()));
+        // Antes de emitida tampoco.
+        assertThat(postFallido(t, "/api/animales/" + v2 + "/eventos",
+                venta(vieja, hoy.minusDays(12).atTime(10, 0).atZone(Periodo.ZONA).toInstant())))
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+
+        // Un traslado no ampara una venta.
+        String traslado = UUID.randomUUID().toString();
+        post(t, ruta("/guias"), guia(traslado, "SIG-T", "TRASLADO", hoy, hoy.plusDays(1), List.of(v3), null));
+        assertThat(postFallido(t, "/api/animales/" + v3 + "/eventos", venta(traslado, null)))
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+
+        // Anulada: no ampara ventas y su número se puede volver a cargar.
+        var anulada = post(t, "/api/guias/" + traslado + "/anular", Map.of("motivo", "Mal cargada"));
+        assertThat(anulada).containsEntry("estado", "ANULADA").containsEntry("motivoAnulacion", "Mal cargada");
+        assertThat(postFallido(t, "/api/animales/" + v3 + "/eventos", venta(traslado, null)))
+                .isEqualTo(HttpStatus.CONFLICT);
+        assertThat(getLista(t, ruta("/guias"))).hasSize(1);
+        assertThat(getLista(t, ruta("/guias?incluirAnuladas=true"))).hasSize(2);
+        post(t, ruta("/guias"), guia(UUID.randomUUID().toString(), "sig-t", "VENTA", hoy, hoy, List.of(v3), null));
+
+        // Validaciones del alta.
+        assertThat(postFallido(t, ruta("/guias"), guia(UUID.randomUUID().toString(), "X1", "VENTA", hoy,
+                hoy.minusDays(1), List.of(v3), null))).isEqualTo(HttpStatus.BAD_REQUEST);       // vence antes
+        assertThat(postFallido(t, ruta("/guias"), guia(UUID.randomUUID().toString(), "X2", "VENTA", hoy, hoy,
+                List.of(), null))).isEqualTo(HttpStatus.BAD_REQUEST);                          // vacía
+        assertThat(postFallido(t, ruta("/guias"), guia(UUID.randomUUID().toString(), "X3", "VENTA", hoy, hoy,
+                List.of(v1), null))).isEqualTo(HttpStatus.BAD_REQUEST);                        // V-1 ya vendido
+        assertThat(postFallido(t, ruta("/guias"), guia(UUID.randomUUID().toString(), "X4", "VENTA", hoy, hoy,
+                null, List.of(Map.of("loteId", lote, "cantidad", 501))))).isEqualTo(HttpStatus.BAD_REQUEST);
+        String otraFinca = (String) post(t, "/api/establecimientos", Map.of("nombre", "Otra")).get("id");
+        assertThat(postFallido(t, "/api/establecimientos/" + otraFinca + "/guias", guia(UUID.randomUUID().toString(),
+                "X5", "VENTA", hoy, hoy, List.of(v3), null))).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        // Otra cuenta no ve la guía.
+        String ajeno = tokenNuevoCliente("Vecino");
+        assertThat(estado(() -> get(ajeno, "/api/guias/" + vieja))).isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    void documentoDeLaGuia() {
+        String id = UUID.randomUUID().toString();
+        post(t, ruta("/guias"), guia(id, "SIG-DOC", "VENTA", hoy, hoy.plusDays(3), List.of(v1), null));
+        byte[] pdf = "%PDF-1.4\n1 0 obj <<>> endobj\ntrailer <<>>\n%%EOF".getBytes(StandardCharsets.US_ASCII);
+
+        LinkedMultiValueMap<String, Object> form = new LinkedMultiValueMap<>();
+        form.add("archivo", new ByteArrayResource(pdf) {
+            @Override
+            public String getFilename() {
+                return "guia.pdf";
+            }
+        });
+        var g = http.post().uri("/api/guias/" + id + "/documento").header("Authorization", "Bearer " + t)
+                .contentType(MediaType.MULTIPART_FORM_DATA).body(form).retrieve().body(MAPA);
+        assertThat(g.get("documentoTipo")).isEqualTo("application/pdf");
+        var bajada = http.get().uri("/api/archivos/" + g.get("documentoId")).header("Authorization", "Bearer " + t)
+                .retrieve().toEntity(byte[].class);
+        assertThat(bajada.getBody()).isEqualTo(pdf);
+        assertThat(getLista(t, ruta("/guias"))).singleElement()
+                .satisfies(x -> assertThat(x.get("documentoId")).isEqualTo(g.get("documentoId")));
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private String ruta(String s) {
+        return "/api/establecimientos/" + finca + s;
+    }
+
+    private String animal(String ident, Instant ingreso) {
+        Map<String, Object> d = new HashMap<>(Map.of("identificacion", ident, "sexo", "M", "origen", "COMPRA",
+                "fechaNacimiento", hoy.minusYears(2).toString(), "fechaIngreso", ingreso.toString(), "pesoKg", 420));
+        return (String) ((Map<?, ?>) post(t, ruta("/animales"), d).get("animal")).get("id");
+    }
+
+    private static Map<String, Object> guia(String id, String numero, String motivo, LocalDate emitida, LocalDate vence,
+                                            List<String> animales, List<Map<String, Object>> lotes) {
+        Map<String, Object> g = new HashMap<>(Map.of("id", id, "numero", numero, "motivo", motivo,
+                "emitida", emitida.toString(), "vence", vence.toString(), "destino", "Frigorífico Los Llanos"));
+        if (animales != null) {
+            g.put("animalIds", animales);
+        }
+        if (lotes != null) {
+            g.put("lotes", lotes);
+        }
+        return g;
+    }
+
+    private static Map<String, Object> venta(String guiaId, Instant fecha) {
+        Map<String, Object> v = new HashMap<>(Map.of("tipo", "VENTA", "pesoKg", 450,
+                "datos", Map.of("precioUsd", 900, "comprador", "Frigorífico", "guiaId", guiaId)));
+        if (fecha != null) {
+            v.put("fecha", fecha.toString());
+        }
+        return v;
+    }
+
+    private static Map<String, Object> ventaLote(String guiaId, int cantidad) {
+        return Map.of("tipo", "VENTA", "cantidad", cantidad, "kg", cantidad * 2.5,
+                "datos", Map.of("precioUsd", cantidad * 3, "guiaId", guiaId));
+    }
+
+    private static HttpStatus estado(Runnable r) {
+        try {
+            r.run();
+        } catch (org.springframework.web.client.HttpClientErrorException e) {
+            return HttpStatus.valueOf(e.getStatusCode().value());
+        }
+        throw new AssertionError("Se esperaba un error HTTP");
+    }
+
+    private static double num(Map<?, ?> m, String k) {
+        return ((Number) m.get(k)).doubleValue();
+    }
+}

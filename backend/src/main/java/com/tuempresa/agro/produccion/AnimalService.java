@@ -77,7 +77,7 @@ public class AnimalService {
             Map.entry(Tipo.DIAGNOSTICO_PRENEZ, Set.of(ProyeccionAnimal.DATO_RESULTADO, "mesesGestacion")),
             Map.entry(Tipo.PARTO, Set.of("tipoParto")),
             Map.entry(Tipo.CAMBIO_RODEO, Set.of(ProyeccionAnimal.DATO_RODEO)),
-            Map.entry(Tipo.VENTA, Set.of("precioUsd", "comprador", "guiaMovilizacion")),
+            Map.entry(Tipo.VENTA, Set.of("precioUsd", "comprador", GuiasDeVenta.DATO_NUMERO, GuiasDeVenta.DATO_GUIA)),
             Map.entry(Tipo.MUERTE, Set.of("causa")),
             Map.entry(Tipo.ANULACION, Set.of(ProyeccionAnimal.DATO_EVENTO_ANULADO, "motivo")));
 
@@ -88,11 +88,13 @@ public class AnimalService {
     private final RazaRepository razas;
     private final RodeoRepository rodeos;
     private final EntityManager em;
+    private final GuiasDeVenta guias;
     private final String urlBaseQr;
 
     public AnimalService(AccesoEstablecimiento acceso, AnimalRepository animales, EventoAnimalRepository eventos,
                          EspecieRepository especies, RazaRepository razas, RodeoRepository rodeos, EntityManager em,
-                         AgroProperties props) {
+                         GuiasDeVenta guias, AgroProperties props) {
+        this.guias = guias;
         this.urlBaseQr = props.qr().urlBase().replaceAll("/+$", "");
         this.acceso = acceso;
         this.animales = animales;
@@ -266,6 +268,11 @@ public class AnimalService {
                     throw new ResponseStatusException(HttpStatus.CONFLICT,
                             "El animal está en período de retiro de carne hasta el " + a.getRetiroCarneHasta()
                                     + " por un medicamento aplicado: no se puede vender para consumo antes de esa fecha");
+                }
+                Object guiaId = datos.get(GuiasDeVenta.DATO_GUIA);
+                if (guiaId != null) {
+                    datos.put(GuiasDeVenta.DATO_NUMERO, guias.validar(a.getClienteId(), a.getEstablecimientoId(),
+                            guiaId.toString(), a.getId(), null, 1, dia));
                 }
             }
             case REVISION -> {
