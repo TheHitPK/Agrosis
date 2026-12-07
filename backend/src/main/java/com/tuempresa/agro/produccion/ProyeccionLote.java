@@ -20,6 +20,7 @@ public final class ProyeccionLote {
 
     public static final String DATO_EVENTO_ANULADO = "eventoId";
     public static final String DATO_RETIRO_CARNE = "retiroCarneHasta";
+    public static final String DATO_RETIRO_HUEVO = "retiroHuevoHasta";
     public static final String DATO_DESTINO = ProyeccionAnimal.DATO_DESTINO;
     public static final String DATO_ORIGEN = ProyeccionAnimal.DATO_ORIGEN;
     public static final String DATO_UBICACION = "ubicacion";
@@ -32,16 +33,23 @@ public final class ProyeccionLote {
      *                        kg, cantidad × último peso promedio conocido)
      * @param pesoIngresoKg   peso promedio por animal al ingresar (puede faltar)
      * @param cerradoEn       fecha en que el lote quedó en cero (null = activo)
-     * @param huevosEnExistencia recogidos − rotos − vendidos
+     * @param huevosEnExistencia huevos que se pueden vender: recogidos fuera del
+     *                           retiro − rotos − vendidos
      * @param establecimientoId  finca actual: la del ingreso o el destino del último traslado
      * @param trasladado         hubo algún traslado vigente ({@code ubicacion} es la de ese traslado)
      * @param ultimoTraslado     fecha del último traslado vigente (null = ninguno)
+     * @param retiroHuevoHasta   último día en que los huevos no se venden (null = nunca hubo)
+     * @param huevosEnRetiro     recogidos (sin los rotos) durante un retiro: se descartan, no se venden
+     * @param ventasEnRetiro     ventas de huevos con fecha dentro de un retiro (según los tratamientos anteriores)
+     * @param ventasSinAptos     ventas de huevos que solo alcanzaban con huevos del retiro
      */
     public record Estado(int inicial, int actual, int muertes, int descartes, int vendidos,
                          BigDecimal pesoPromedioKg, Instant fechaUltimoPeso, BigDecimal alimentoKg, long huevos,
                          LocalDate retiroCarneHasta, BigDecimal kgVendidos, BigDecimal pesoIngresoKg,
                          Instant cerradoEn, long huevosVendidos, long huevosEnExistencia,
-                         UUID establecimientoId, boolean trasladado, String ubicacion, Instant ultimoTraslado) {
+                         UUID establecimientoId, boolean trasladado, String ubicacion, Instant ultimoTraslado,
+                         LocalDate retiroHuevoHasta, long huevosEnRetiro, Set<UUID> ventasEnRetiro,
+                         Set<UUID> ventasSinAptos) {
     }
 
     /** Una salida dejaría el lote con animales negativos en esa fecha. */
@@ -71,7 +79,10 @@ public final class ProyeccionLote {
         long huevos = 0, huevosVendidos = 0, existencia = 0;
         BigDecimal peso = null, pesoIngreso = null, alimento = BigDecimal.ZERO, kgVendidos = BigDecimal.ZERO;
         Instant fechaPeso = null, cerradoEn = null;
-        LocalDate retiro = null;
+        LocalDate retiro = null, retiroHuevo = null;
+        // Aptos para la venta; los recogidos en retiro no entran (se descartan).
+        long aptos = 0, enRetiro = 0;
+        Set<UUID> ventasEnRetiro = new java.util.HashSet<>(), ventasSinAptos = new java.util.HashSet<>();
         UUID finca = null;
         String ubicacion = null;
         Instant ultimoTraslado = null;
@@ -107,7 +118,14 @@ public final class ProyeccionLote {
                 case PRODUCCION_HUEVOS -> {
                     huevos += c;
                     String rotos = e.dato("rotos");
-                    existencia += c - (rotos == null ? 0 : (long) Double.parseDouble(rotos));
+                    long sanos = c - (rotos == null ? 0 : (long) Double.parseDouble(rotos));
+                    existencia += sanos;
+                    LocalDate dia = e.getFecha().atZone(AnimalService.ZONA).toLocalDate();
+                    if (retiroHuevo != null && !dia.isAfter(retiroHuevo)) {
+                        enRetiro += sanos;
+                    } else {
+                        aptos += sanos;
+                    }
                 }
                 case VENTA_HUEVOS -> {
                     huevosVendidos += c;
@@ -116,15 +134,22 @@ public final class ProyeccionLote {
                         throw new SaldoNegativo("El " + e.getFecha().atZone(AnimalService.ZONA).toLocalDate()
                                 + " se venden más huevos de los recogidos (faltan " + (-existencia) + ")");
                     }
+                    // Un tratamiento cargado después puede dejar una venta vieja en
+                    // retiro o sin huevos aptos: se marca (la valida quien registra) y
+                    // no se arrastra.
+                    LocalDate dia = e.getFecha().atZone(AnimalService.ZONA).toLocalDate();
+                    if (retiroHuevo != null && !dia.isAfter(retiroHuevo)) {
+                        ventasEnRetiro.add(e.getId());
+                    }
+                    aptos -= c;
+                    if (aptos < 0) {
+                        ventasSinAptos.add(e.getId());
+                        aptos = 0;
+                    }
                 }
                 case VACUNACION, TRATAMIENTO -> {
-                    String hasta = e.dato(DATO_RETIRO_CARNE);
-                    if (hasta != null) {
-                        LocalDate d = LocalDate.parse(hasta);
-                        if (retiro == null || d.isAfter(retiro)) {
-                            retiro = d;
-                        }
-                    }
+                    retiro = masTarde(retiro, e.dato(DATO_RETIRO_CARNE));
+                    retiroHuevo = masTarde(retiroHuevo, e.dato(DATO_RETIRO_HUEVO));
                 }
                 case TRASLADO -> {
                     finca = UUID.fromString(e.dato(DATO_DESTINO));
@@ -147,8 +172,17 @@ public final class ProyeccionLote {
         return new Estado(inicial, actual, muertes, descartes, vendidos,
                 peso == null ? null : peso.setScale(3, RoundingMode.HALF_UP), fechaPeso,
                 alimento.setScale(2, RoundingMode.HALF_UP), huevos, retiro,
-                kgVendidos.setScale(3, RoundingMode.HALF_UP), pesoIngreso, cerradoEn, huevosVendidos, existencia,
-                finca, ultimoTraslado != null, ubicacion, ultimoTraslado);
+                kgVendidos.setScale(3, RoundingMode.HALF_UP), pesoIngreso, cerradoEn, huevosVendidos, aptos,
+                finca, ultimoTraslado != null, ubicacion, ultimoTraslado, retiroHuevo, enRetiro, ventasEnRetiro,
+                ventasSinAptos);
+    }
+
+    private static LocalDate masTarde(LocalDate actual, String hasta) {
+        if (hasta == null) {
+            return actual;
+        }
+        LocalDate d = LocalDate.parse(hasta);
+        return actual == null || d.isAfter(actual) ? d : actual;
     }
 
     public static Estado aplicar(Lote lote, List<EventoLote> historial) {

@@ -132,4 +132,65 @@ class LotesIntegracionTest extends IntegracionBase {
         String ajeno = tokenNuevoCliente("Vecino");
         assertThat(postFallido(ajeno, ev, Map.of("tipo", "MORTALIDAD", "cantidad", 1))).isEqualTo(HttpStatus.NOT_FOUND);
     }
+
+    @Test
+    void retiroDeHuevoEnLosTratamientos() {
+        String t = tokenNuevoCliente("Granja Retiro");
+        String finca = (String) post(t, "/api/establecimientos", Map.of("nombre", "Ponedoras")).get("id");
+        var d = post(t, "/api/establecimientos/" + finca + "/lotes", Map.of("codigo", "P-2", "especieId", 5,
+                "proposito", "POSTURA", "cantidad", 500, "edadIngresoDias", 150, "fechaIngreso", hace(20)));
+        String ev = "/api/lotes/" + lote(d).get("id") + "/eventos";
+
+        var producto = post(t, "/api/sanidad/productos", Map.of("nombre", "Tilosina", "tipo", "ANTIBIOTICO",
+                "retiroHuevoDias", 7));
+        assertThat(producto.get("retiroHuevoDias")).isEqualTo(7);
+
+        post(t, ev, Map.of("tipo", "PRODUCCION_HUEVOS", "fecha", hace(15), "cantidad", 300));
+        d = post(t, ev, Map.of("tipo", "TRATAMIENTO", "fecha", hace(12), "datos", Map.of("productoId", producto.get("id"),
+                "retiroHuevoHasta", "2000-01-01")));
+        @SuppressWarnings("unchecked")
+        var datos = (Map<String, Object>) ((List<Map<String, Object>>) d.get("eventos")).getFirst().get("datos");
+        String hasta = (String) datos.get("retiroHuevoHasta"); // lo calcula el backend: aplicación + 7 días
+        assertThat(hasta).isEqualTo(Instant.parse(hace(12)).atZone(AnimalService.ZONA).toLocalDate().plusDays(7)
+                .toString());
+        assertThat(lote(d).get("retiroHuevoHasta")).isNull(); // ya pasó
+        assertThat(lote(d).get("retiroCarneHasta")).isNull(); // el producto no tiene retiro de carne
+
+        // Los recogidos durante el retiro no se venden: se descartan.
+        post(t, ev, Map.of("tipo", "PRODUCCION_HUEVOS", "fecha", hace(10), "cantidad", 200));
+        d = post(t, ev, Map.of("tipo", "PRODUCCION_HUEVOS", "fecha", hace(4), "cantidad", 250));
+        assertThat(ind(d).get("huevosEnExistencia")).isEqualTo(550);
+        assertThat(ind(d).get("huevosEnRetiro")).isEqualTo(200);
+        assertThat(postFallido(t, ev, Map.of("tipo", "VENTA_HUEVOS", "cantidad", 551)))
+                .isEqualTo(HttpStatus.CONFLICT);
+        // Una venta con fecha dentro del retiro tampoco.
+        assertThat(postFallido(t, ev, Map.of("tipo", "VENTA_HUEVOS", "fecha", hace(8), "cantidad", 10)))
+                .isEqualTo(HttpStatus.CONFLICT);
+        d = post(t, ev, Map.of("tipo", "VENTA_HUEVOS", "cantidad", 500, "datos", Map.of("precioUsd", 60)));
+        assertThat(ind(d).get("huevosEnExistencia")).isEqualTo(50);
+
+        // Tratado hoy: retiro vigente, no se vende ni lo que quedaba.
+        d = post(t, ev, Map.of("tipo", "VACUNACION", "datos", Map.of("productoId", producto.get("id"))));
+        assertThat(lote(d).get("retiroHuevoHasta")).isNotNull();
+        assertThat(postFallido(t, ev, Map.of("tipo", "VENTA_HUEVOS", "cantidad", 10)))
+                .isEqualTo(HttpStatus.CONFLICT);
+        assertThat(getLista(t, "/api/establecimientos/" + finca + "/lotes").getFirst().get("retiroHuevoHasta"))
+                .isNotNull();
+        // Una venta de antes del tratamiento sí (cargada tarde, sin señal).
+        d = post(t, ev, Map.of("tipo", "VENTA_HUEVOS", "fecha", hace(2), "cantidad", 10));
+        assertThat(ind(d).get("huevosEnExistencia")).isEqualTo(40);
+
+        // Un tratamiento viejo cargado tarde se acepta aunque deje una venta pasada
+        // sin huevos aptos (solo se valida lo que se registra).
+        d = post(t, ev, Map.of("tipo", "TRATAMIENTO", "fecha", hace(16), "datos", Map.of("productoId", producto.get("id"))));
+        assertThat(ind(d).get("huevosEnRetiro")).isEqualTo(500);
+        assertThat(ind(d).get("huevosEnExistencia")).isEqualTo(0);
+
+        // En un lote de engorde el producto no deja retiro de huevo.
+        var e = post(t, "/api/establecimientos/" + finca + "/lotes", Map.of("codigo", "C-1", "especieId", 6,
+                "proposito", "ENGORDE", "cantidad", 50, "fechaIngreso", hace(5)));
+        e = post(t, "/api/lotes/" + lote(e).get("id") + "/eventos", Map.of("tipo", "TRATAMIENTO",
+                "datos", Map.of("productoId", producto.get("id"))));
+        assertThat(lote(e).get("retiroHuevoHasta")).isNull();
+    }
 }

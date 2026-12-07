@@ -48,6 +48,10 @@ public class ProductoSanitario {
     @Column(name = "retiro_leche_dias", nullable = false)
     private short retiroLecheDias;
 
+    /** Huevos de un lote de postura tratado (aves y patos). */
+    @Column(name = "retiro_huevo_dias", nullable = false)
+    private short retiroHuevoDias;
+
     @Column(name = "costo_unidad_usd", precision = 10, scale = 4)
     private BigDecimal costoUnidadUsd;
 
@@ -58,7 +62,8 @@ public class ProductoSanitario {
     }
 
     public ProductoSanitario(UUID clienteId, String nombre, Tipo tipo, String principioActivo, Unidad unidad,
-                             int retiroCarneDias, int retiroLecheDias, BigDecimal costoUnidadUsd) {
+                             int retiroCarneDias, int retiroLecheDias, int retiroHuevoDias,
+                             BigDecimal costoUnidadUsd) {
         this.clienteId = clienteId;
         this.nombre = nombre;
         this.tipo = tipo;
@@ -66,6 +71,7 @@ public class ProductoSanitario {
         this.unidad = unidad;
         this.retiroCarneDias = (short) retiroCarneDias;
         this.retiroLecheDias = (short) retiroLecheDias;
+        this.retiroHuevoDias = (short) retiroHuevoDias;
         this.costoUnidadUsd = costoUnidadUsd;
     }
 
@@ -77,6 +83,7 @@ public class ProductoSanitario {
     public Unidad getUnidad() { return unidad; }
     public int getRetiroCarneDias() { return retiroCarneDias; }
     public int getRetiroLecheDias() { return retiroLecheDias; }
+    public int getRetiroHuevoDias() { return retiroHuevoDias; }
     public BigDecimal getCostoUnidadUsd() { return costoUnidadUsd; }
     public boolean isActivo() { return activo; }
 }

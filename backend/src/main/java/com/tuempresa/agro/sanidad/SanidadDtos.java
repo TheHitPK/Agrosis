@@ -32,15 +32,16 @@ public final class SanidadDtos {
             ProductoSanitario.Unidad unidad,
             @PositiveOrZero @Max(365) Integer retiroCarneDias,
             @PositiveOrZero @Max(365) Integer retiroLecheDias,
+            @PositiveOrZero @Max(365) Integer retiroHuevoDias,
             @PositiveOrZero @DecimalMax("100000") BigDecimal costoUnidadUsd) {
     }
 
     public record ProductoDto(UUID id, String nombre, ProductoSanitario.Tipo tipo, String principioActivo,
                               ProductoSanitario.Unidad unidad, int retiroCarneDias, int retiroLecheDias,
-                              BigDecimal costoUnidadUsd) {
+                              int retiroHuevoDias, BigDecimal costoUnidadUsd) {
         static ProductoDto de(ProductoSanitario p) {
             return new ProductoDto(p.getId(), p.getNombre(), p.getTipo(), p.getPrincipioActivo(), p.getUnidad(),
-                    p.getRetiroCarneDias(), p.getRetiroLecheDias(), p.getCostoUnidadUsd());
+                    p.getRetiroCarneDias(), p.getRetiroLecheDias(), p.getRetiroHuevoDias(), p.getCostoUnidadUsd());
         }
     }
 

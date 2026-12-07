@@ -88,6 +88,7 @@ public class SanidadService {
                 r.unidad() != null ? r.unidad() : ProductoSanitario.Unidad.ml,
                 r.retiroCarneDias() != null ? r.retiroCarneDias() : 0,
                 r.retiroLecheDias() != null ? r.retiroLecheDias() : 0,
+                r.retiroHuevoDias() != null ? r.retiroHuevoDias() : 0,
                 r.costoUnidadUsd())));
     }
 

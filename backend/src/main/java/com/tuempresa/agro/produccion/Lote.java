@@ -102,6 +102,9 @@ public class Lote {
     @Column(name = "retiro_carne_hasta")
     private LocalDate retiroCarneHasta;
 
+    @Column(name = "retiro_huevo_hasta")
+    private LocalDate retiroHuevoHasta;
+
     protected Lote() {
     }
 
@@ -132,6 +135,7 @@ public class Lote {
         this.alimentoKg = p.alimentoKg();
         this.huevos = p.huevos();
         this.retiroCarneHasta = p.retiroCarneHasta();
+        this.retiroHuevoHasta = p.retiroHuevoHasta();
         this.estado = p.cerradoEn() != null ? Estado.CERRADO : Estado.ACTIVO;
         this.fechaCierre = p.cerradoEn();
         if (p.establecimientoId() != null) {
@@ -142,6 +146,10 @@ public class Lote {
 
     public boolean enRetiroCarne(LocalDate dia) {
         return retiroCarneHasta != null && !dia.isAfter(retiroCarneHasta);
+    }
+
+    public boolean enRetiroHuevo(LocalDate dia) {
+        return retiroHuevoHasta != null && !dia.isAfter(retiroHuevoHasta);
     }
 
     public UUID getId() { return id; }
@@ -166,4 +174,5 @@ public class Lote {
     public BigDecimal getAlimentoKg() { return alimentoKg; }
     public long getHuevos() { return huevos; }
     public LocalDate getRetiroCarneHasta() { return retiroCarneHasta; }
+    public LocalDate getRetiroHuevoHasta() { return retiroHuevoHasta; }
 }

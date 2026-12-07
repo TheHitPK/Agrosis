@@ -56,7 +56,7 @@ public class LoteService {
 
     private static final Set<String> DATOS_APLICACION = Set.of(
             "productoId", "producto", "dosis", "unidad", "via", "proximaDosis", "aplicadoPor", "motivo",
-            ProyeccionLote.DATO_RETIRO_CARNE, "costoUsd");
+            ProyeccionLote.DATO_RETIRO_CARNE, ProyeccionLote.DATO_RETIRO_HUEVO, "costoUsd");
 
     private static final Map<Tipo, Set<String>> DATOS_PERMITIDOS = Map.ofEntries(
             Map.entry(Tipo.MORTALIDAD, Set.of("causa")),
@@ -203,7 +203,15 @@ public class LoteService {
         // El traslado lleva el lote entero: la cantidad es informativa (para la guía y el historial).
         Integer cantidad = tipo == Tipo.TRASLADO ? Integer.valueOf(l.getCantidadActual()) : r.cantidad();
         EventoLote nuevo = new EventoLote(r.id(), fecha, l, tipo, cantidad, r.kg(), datos, r.observacion(), u.id());
-        recalcular(l, List.of(nuevo)); // valida el saldo antes de guardar
+        ProyeccionLote.Estado estado = recalcular(l, List.of(nuevo)); // valida el saldo antes de guardar
+        if (estado.ventasEnRetiro().contains(nuevo.getId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Ese día el lote estaba en retiro de huevo "
+                    + "por un tratamiento: sus huevos no se pueden vender para consumo");
+        }
+        if (estado.ventasSinAptos().contains(nuevo.getId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "No hay tantos huevos aptos para la venta: "
+                    + "los recogidos durante el retiro (hasta el " + estado.retiroHuevoHasta() + ") se descartan");
+        }
         em.persist(nuevo);
         return armarDetalle(l);
     }
@@ -247,6 +255,7 @@ public class LoteService {
                 if (precio != null && numero(precio, "precio") < 0) {
                     throw invalido("El precio no puede ser negativo");
                 }
+                // El retiro se valida en la proyección: cuenta el de los tratamientos anteriores a la venta.
             }
             case VENTA -> {
                 LocalDate dia = fecha.atZone(AnimalService.ZONA).toLocalDate();
@@ -365,6 +374,7 @@ public class LoteService {
      */
     private void aplicarProducto(Lote l, Map<String, Object> datos, Instant fecha) {
         datos.remove(ProyeccionLote.DATO_RETIRO_CARNE); // no lo manda el cliente
+        datos.remove(ProyeccionLote.DATO_RETIRO_HUEVO);
         datos.remove("costoUsd");
         LocalDate dia = fecha.atZone(AnimalService.ZONA).toLocalDate();
         Object proxima = datos.get("proximaDosis");
@@ -380,12 +390,13 @@ public class LoteService {
             return;
         }
         var p = jdbc.sql("""
-                        SELECT nombre, unidad, retiro_carne_dias, costo_unidad_usd
+                        SELECT nombre, unidad, retiro_carne_dias, costo_unidad_usd, retiro_huevo_dias
                         FROM producto_sanitario WHERE id = ? AND cliente_id = ?""")
                 .params(uuid(productoId.toString()), l.getClienteId())
                 .query((rs, n) -> Map.<String, Object>of(
                         "nombre", rs.getString(1), "unidad", rs.getString(2), "retiro", rs.getInt(3),
-                        "costo", rs.getBigDecimal(4) == null ? BigDecimal.ZERO : rs.getBigDecimal(4)))
+                        "costo", rs.getBigDecimal(4) == null ? BigDecimal.ZERO : rs.getBigDecimal(4),
+                        "retiroHuevo", rs.getInt(5)))
                 .optional()
                 .orElseThrow(() -> invalido("Producto inexistente"));
         datos.put("producto", p.get("nombre"));
@@ -393,6 +404,10 @@ public class LoteService {
         int retiro = (Integer) p.get("retiro");
         if (retiro > 0) {
             datos.put(ProyeccionLote.DATO_RETIRO_CARNE, dia.plusDays(retiro).toString());
+        }
+        int retiroHuevo = (Integer) p.get("retiroHuevo");
+        if (retiroHuevo > 0 && l.getProposito() == Lote.Proposito.POSTURA) {
+            datos.put(ProyeccionLote.DATO_RETIRO_HUEVO, dia.plusDays(retiroHuevo).toString());
         }
         BigDecimal costo = (BigDecimal) p.get("costo");
         Object dosis = datos.get("dosis");
@@ -478,7 +493,8 @@ public class LoteService {
                 especie == null ? null : especie.getNombre(), RazaDto.de(raza), l.getProposito(), l.getUbicacion(),
                 l.getEstado(), l.getFechaIngreso(), l.getFechaCierre(), edadDias(l, hoy), l.getCantidadInicial(),
                 l.getCantidadActual(), l.getMuertes(), mortalidadPct(l), l.getPesoPromedioKg(), l.getFechaUltimoPeso(),
-                l.enRetiroCarne(hoy) ? l.getRetiroCarneHasta() : null);
+                l.enRetiroCarne(hoy) ? l.getRetiroCarneHasta() : null,
+                l.enRetiroHuevo(hoy) ? l.getRetiroHuevoHasta() : null);
     }
 
     private LoteDetalle armarDetalle(Lote l) {
@@ -683,6 +699,7 @@ public class LoteService {
 
         return new Indicadores(mortalidadPct(l), conversion, gdp, postura, e.huevos(),
                 l.getProposito() == Lote.Proposito.POSTURA ? huevos7 : null, e.alimentoKg(), consumo,
-                e.descartes(), e.vendidos(), e.kgVendidos(), e.huevosVendidos(), e.huevosEnExistencia());
+                e.descartes(), e.vendidos(), e.kgVendidos(), e.huevosVendidos(), e.huevosEnExistencia(),
+                e.huevosEnRetiro());
     }
 }

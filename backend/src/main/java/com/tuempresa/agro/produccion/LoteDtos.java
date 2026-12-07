@@ -68,7 +68,9 @@ public final class LoteDtos {
             BigDecimal pesoPromedioKg,
             Instant fechaUltimoPeso,
             /** Null si hoy no está en retiro. */
-            LocalDate retiroCarneHasta) {
+            LocalDate retiroCarneHasta,
+            /** Huevos que no se venden hasta ese día; null si hoy no está en retiro. */
+            LocalDate retiroHuevoHasta) {
     }
 
     /**
@@ -92,8 +94,10 @@ public final class LoteDtos {
             int vendidos,
             BigDecimal kgVendidos,
             long huevosVendidos,
-            /** Recogidos − rotos − vendidos. */
-            long huevosEnExistencia) {
+            /** Aptos para la venta: recogidos fuera del retiro − rotos − vendidos. */
+            long huevosEnExistencia,
+            /** Recogidos durante un retiro de huevo: se descartan. */
+            long huevosEnRetiro) {
     }
 
     public record EventoLoteDto(
