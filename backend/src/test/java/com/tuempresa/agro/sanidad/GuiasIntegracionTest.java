@@ -317,6 +317,81 @@ class GuiasIntegracionTest extends IntegracionBase {
         assertThat(get(t, "/api/guias/" + guiaId)).containsEntry("vendidos", 0);
     }
 
+    @Test
+    void trasladoDeUnLoteEntero() {
+        String destino = (String) post(t, "/api/establecimientos", Map.of("nombre", "El Destino")).get("id");
+        // Compra del lote en la finca de origen: sigue siendo del lote después del traslado.
+        post(t, "/api/finanzas/gastos", Map.of("fecha", hoy.minusDays(20).toString(), "establecimientoId", finca,
+                "moneda", "USD", "items", List.of(Map.of("descripcion", "Lechones", "categoria", "COMPRA_ANIMALES",
+                        "cantidad", 1, "precioUnitario", 1000, "destino", "LOTE", "destinoId", lote))));
+        post(t, "/api/lotes/" + lote + "/eventos", Map.of("id", UUID.randomUUID().toString(), "tipo", "MORTALIDAD",
+                "cantidad", 20, "fecha", Instant.now().minus(15, ChronoUnit.DAYS).toString()));
+
+        // Guía de traslado por 450: el lote tiene 480, no alcanza.
+        String corta = UUID.randomUUID().toString();
+        post(t, ruta("/guias"), guia(corta, "SIG-L1", "TRASLADO", hoy.minusDays(12), hoy, null,
+                List.of(Map.of("loteId", lote, "cantidad", 450))));
+        Instant hace10 = Instant.now().minus(10, ChronoUnit.DAYS);
+        String id = UUID.randomUUID().toString();
+        Map<String, Object> traslado = new HashMap<>(Map.of("id", id, "tipo", "TRASLADO", "fecha", hace10.toString(),
+                "datos", new HashMap<>(Map.of("destinoId", destino, "ubicacion", "Galpón 3", "guiaId", corta))));
+        assertThat(postFallido(t, "/api/lotes/" + lote + "/eventos", traslado)).isEqualTo(HttpStatus.CONFLICT);
+        // Una guía de venta tampoco.
+        String deVenta = UUID.randomUUID().toString();
+        post(t, ruta("/guias"), guia(deVenta, "SIG-L2", "VENTA", hoy.minusDays(12), hoy, null,
+                List.of(Map.of("loteId", lote, "cantidad", 480))));
+        ((Map<String, Object>) traslado.get("datos")).put("guiaId", deVenta);
+        assertThat(postFallido(t, "/api/lotes/" + lote + "/eventos", traslado)).isEqualTo(HttpStatus.BAD_REQUEST);
+        // Ya hay un G1-L1 en el destino.
+        String otro = UUID.randomUUID().toString();
+        post(t, "/api/establecimientos/" + destino + "/lotes", Map.of("id", otro, "codigo", "g1-l1", "especieId", 6,
+                "proposito", "ENGORDE", "fechaIngreso", hace10.toString(), "cantidad", 10));
+        String guiaId = UUID.randomUUID().toString();
+        post(t, ruta("/guias"), guia(guiaId, "SIG-L3", "TRASLADO", hoy.minusDays(12), hoy, null,
+                List.of(Map.of("loteId", lote, "cantidad", 480))));
+        ((Map<String, Object>) traslado.get("datos")).put("guiaId", guiaId);
+        assertThat(postFallido(t, "/api/lotes/" + lote + "/eventos", traslado)).isEqualTo(HttpStatus.CONFLICT);
+        // El otro se vende entero: el código sigue ocupado (los cerrados también cuentan).
+        post(t, "/api/lotes/" + otro + "/eventos", Map.of("id", UUID.randomUUID().toString(), "tipo", "VENTA",
+                "cantidad", 10));
+        assertThat(postFallido(t, "/api/lotes/" + lote + "/eventos", traslado)).isEqualTo(HttpStatus.CONFLICT);
+        String tercera = (String) post(t, "/api/establecimientos", Map.of("nombre", "La Tercera")).get("id");
+        ((Map<String, Object>) traslado.get("datos")).put("destinoId", tercera);
+
+        var ficha = post(t, "/api/lotes/" + lote + "/eventos", traslado);
+        var resumen = (Map<String, Object>) ficha.get("lote");
+        assertThat(resumen).containsEntry("establecimientoId", tercera).containsEntry("ubicacion", "Galpón 3")
+                .containsEntry("cantidadActual", 480);
+        Map<String, Object> evento = ((List<Map<String, Object>>) ficha.get("eventos")).getFirst();
+        assertThat(evento).containsEntry("tipo", "TRASLADO").containsEntry("cantidad", 480);
+        assertThat((Map<String, Object>) evento.get("datos")).containsEntry("fincaOrigen", "La Guía")
+                .containsEntry("fincaDestino", "La Tercera").containsEntry("guiaMovilizacion", "SIG-L3");
+        assertThat(getLista(t, ruta("/lotes"))).isEmpty();
+        assertThat(getLista(t, "/api/establecimientos/" + tercera + "/lotes")).hasSize(1);
+        // Reenviar no duplica; la guía cuenta lo movido y queda usada.
+        post(t, "/api/lotes/" + lote + "/eventos", traslado);
+        assertThat(get(t, "/api/guias/" + guiaId)).containsEntry("vendidos", 480).containsEntry("estado", "USADA");
+        // El costo de la compra sigue en el lote.
+        assertThat(num((Map<String, Object>) get(t, "/api/lotes/" + lote).get("economia"), "compraUsd"))
+                .isEqualTo(1000.0);
+        // Un traslado con fecha anterior al último no se acepta.
+        assertThat(postFallido(t, "/api/lotes/" + lote + "/eventos", Map.of("id", UUID.randomUUID().toString(),
+                "tipo", "TRASLADO", "fecha", Instant.now().minus(12, ChronoUnit.DAYS).toString(),
+                "datos", Map.of("destinoId", finca)))).isEqualTo(HttpStatus.CONFLICT);
+        // Lo que se registra después queda en la finca nueva (las ventas en finanzas, también).
+        post(t, "/api/lotes/" + lote + "/eventos", Map.of("id", UUID.randomUUID().toString(), "tipo", "VENTA",
+                "cantidad", 80, "kg", 200, "datos", Map.of("precioUsd", 400)));
+        assertThat(getLista(t, "/api/finanzas/ventas?establecimientoId=" + tercera)).singleElement()
+                .satisfies(v -> assertThat(v).containsEntry("cantidad", 80));
+
+        // Anular el traslado lo devuelve a la finca de origen, con su galpón del alta.
+        var vuelto = (Map<String, Object>) post(t, "/api/lotes/" + lote + "/eventos", Map.of(
+                "id", UUID.randomUUID().toString(), "tipo", "ANULACION", "datos", Map.of("eventoId", id))).get("lote");
+        assertThat(vuelto).containsEntry("establecimientoId", finca);
+        assertThat(vuelto.get("ubicacion")).isNull();
+        assertThat(get(t, "/api/guias/" + guiaId)).containsEntry("vendidos", 0);
+    }
+
     private String ruta(String s) {
         return "/api/establecimientos/" + finca + s;
     }

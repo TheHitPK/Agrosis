@@ -38,7 +38,9 @@ public class EventoLote {
         INGRESO, MORTALIDAD, DESCARTE, VENTA, PESADA, ALIMENTO, PRODUCCION_HUEVOS,
         /** Huevos vendidos: cantidad = huevos; no saca animales. */
         VENTA_HUEVOS,
-        VACUNACION, TRATAMIENTO, OBSERVACION, ANULACION;
+        VACUNACION, TRATAMIENTO, OBSERVACION, ANULACION,
+        /** El lote entero pasa a otra finca propia (datos.destinoId); no saca animales. */
+        TRASLADO;
 
         /** Animales que salen del lote. */
         public boolean esSalida() {

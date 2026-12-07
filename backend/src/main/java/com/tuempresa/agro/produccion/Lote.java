@@ -31,7 +31,8 @@ public class Lote {
     @Column(name = "cliente_id", nullable = false, updatable = false)
     private UUID clienteId;
 
-    @Column(name = "establecimiento_id", nullable = false, updatable = false)
+    /** Finca actual: proyección (la del ingreso o la del último traslado). */
+    @Column(name = "establecimiento_id", nullable = false)
     private UUID establecimientoId;
 
     @Column(name = "especie_id", nullable = false, updatable = false)
@@ -47,8 +48,12 @@ public class Lote {
     @Column(nullable = false, length = 10)
     private Proposito proposito;
 
+    /** Ubicación actual: proyección (la del alta o la del último traslado). */
     @Column(length = 80)
     private String ubicacion;
+
+    @Column(name = "ubicacion_alta", length = 80, updatable = false)
+    private String ubicacionAlta;
 
     @Column(name = "fecha_ingreso", nullable = false)
     private Instant fechaIngreso;
@@ -110,6 +115,7 @@ public class Lote {
         this.codigo = codigo;
         this.proposito = proposito;
         this.ubicacion = ubicacion;
+        this.ubicacionAlta = ubicacion;
         this.fechaIngreso = fechaIngreso;
         this.edadIngresoDias = (short) edadIngresoDias;
     }
@@ -128,6 +134,10 @@ public class Lote {
         this.retiroCarneHasta = p.retiroCarneHasta();
         this.estado = p.cerradoEn() != null ? Estado.CERRADO : Estado.ACTIVO;
         this.fechaCierre = p.cerradoEn();
+        if (p.establecimientoId() != null) {
+            this.establecimientoId = p.establecimientoId();
+        }
+        this.ubicacion = p.trasladado() ? p.ubicacion() : ubicacionAlta;
     }
 
     public boolean enRetiroCarne(LocalDate dia) {

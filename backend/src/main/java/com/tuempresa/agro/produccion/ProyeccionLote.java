@@ -8,6 +8,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
@@ -19,6 +20,9 @@ public final class ProyeccionLote {
 
     public static final String DATO_EVENTO_ANULADO = "eventoId";
     public static final String DATO_RETIRO_CARNE = "retiroCarneHasta";
+    public static final String DATO_DESTINO = ProyeccionAnimal.DATO_DESTINO;
+    public static final String DATO_ORIGEN = ProyeccionAnimal.DATO_ORIGEN;
+    public static final String DATO_UBICACION = "ubicacion";
 
     private ProyeccionLote() {
     }
@@ -29,11 +33,15 @@ public final class ProyeccionLote {
      * @param pesoIngresoKg   peso promedio por animal al ingresar (puede faltar)
      * @param cerradoEn       fecha en que el lote quedó en cero (null = activo)
      * @param huevosEnExistencia recogidos − rotos − vendidos
+     * @param establecimientoId  finca actual: la del ingreso o el destino del último traslado
+     * @param trasladado         hubo algún traslado vigente ({@code ubicacion} es la de ese traslado)
+     * @param ultimoTraslado     fecha del último traslado vigente (null = ninguno)
      */
     public record Estado(int inicial, int actual, int muertes, int descartes, int vendidos,
                          BigDecimal pesoPromedioKg, Instant fechaUltimoPeso, BigDecimal alimentoKg, long huevos,
                          LocalDate retiroCarneHasta, BigDecimal kgVendidos, BigDecimal pesoIngresoKg,
-                         Instant cerradoEn, long huevosVendidos, long huevosEnExistencia) {
+                         Instant cerradoEn, long huevosVendidos, long huevosEnExistencia,
+                         UUID establecimientoId, boolean trasladado, String ubicacion, Instant ultimoTraslado) {
     }
 
     /** Una salida dejaría el lote con animales negativos en esa fecha. */
@@ -64,6 +72,9 @@ public final class ProyeccionLote {
         BigDecimal peso = null, pesoIngreso = null, alimento = BigDecimal.ZERO, kgVendidos = BigDecimal.ZERO;
         Instant fechaPeso = null, cerradoEn = null;
         LocalDate retiro = null;
+        UUID finca = null;
+        String ubicacion = null;
+        Instant ultimoTraslado = null;
 
         for (EventoLote e : vigentes) {
             int c = e.getCantidad() == null ? 0 : e.getCantidad();
@@ -71,6 +82,7 @@ public final class ProyeccionLote {
                 case INGRESO -> {
                     inicial += c;
                     actual += c;
+                    finca = e.getEstablecimientoId();
                     if (e.getKg() != null) {
                         pesoIngreso = e.getKg();
                         peso = e.getKg();
@@ -114,6 +126,11 @@ public final class ProyeccionLote {
                         }
                     }
                 }
+                case TRASLADO -> {
+                    finca = UUID.fromString(e.dato(DATO_DESTINO));
+                    ubicacion = e.dato(DATO_UBICACION);
+                    ultimoTraslado = e.getFecha();
+                }
                 default -> {
                     // OBSERVACION: no cambia el estado.
                 }
@@ -130,7 +147,8 @@ public final class ProyeccionLote {
         return new Estado(inicial, actual, muertes, descartes, vendidos,
                 peso == null ? null : peso.setScale(3, RoundingMode.HALF_UP), fechaPeso,
                 alimento.setScale(2, RoundingMode.HALF_UP), huevos, retiro,
-                kgVendidos.setScale(3, RoundingMode.HALF_UP), pesoIngreso, cerradoEn, huevosVendidos, existencia);
+                kgVendidos.setScale(3, RoundingMode.HALF_UP), pesoIngreso, cerradoEn, huevosVendidos, existencia,
+                finca, ultimoTraslado != null, ubicacion, ultimoTraslado);
     }
 
     public static Estado aplicar(Lote lote, List<EventoLote> historial) {

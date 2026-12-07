@@ -25,6 +25,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import com.tuempresa.agro.config.TenantContext;
 import com.tuempresa.agro.establecimiento.AccesoEstablecimiento;
+import com.tuempresa.agro.establecimiento.Establecimiento;
 import com.tuempresa.agro.finanzas.CategoriaGasto;
 import com.tuempresa.agro.finanzas.Destino;
 import com.tuempresa.agro.finanzas.ImputacionGastos;
@@ -66,7 +67,10 @@ public class LoteService {
             Map.entry(Tipo.VENTA_HUEVOS, Set.of("precioUsd", "comprador")),
             Map.entry(Tipo.VACUNACION, DATOS_APLICACION),
             Map.entry(Tipo.TRATAMIENTO, DATOS_APLICACION),
-            Map.entry(Tipo.ANULACION, Set.of(ProyeccionLote.DATO_EVENTO_ANULADO, "motivo")));
+            Map.entry(Tipo.ANULACION, Set.of(ProyeccionLote.DATO_EVENTO_ANULADO, "motivo")),
+            // origenId y los nombres de las fincas los pone el backend.
+            Map.entry(Tipo.TRASLADO, Set.of(ProyeccionLote.DATO_DESTINO, ProyeccionLote.DATO_UBICACION,
+                    GuiasDeVenta.DATO_GUIA, GuiasDeVenta.DATO_NUMERO)));
 
     private final AccesoEstablecimiento acceso;
     private final LoteRepository lotes;
@@ -196,7 +200,9 @@ public class LoteService {
         Map<String, Object> datos = filtrarDatos(tipo, r.datos());
         validarPorTipo(l, tipo, r, datos, fecha);
 
-        EventoLote nuevo = new EventoLote(r.id(), fecha, l, tipo, r.cantidad(), r.kg(), datos, r.observacion(), u.id());
+        // El traslado lleva el lote entero: la cantidad es informativa (para la guía y el historial).
+        Integer cantidad = tipo == Tipo.TRASLADO ? Integer.valueOf(l.getCantidadActual()) : r.cantidad();
+        EventoLote nuevo = new EventoLote(r.id(), fecha, l, tipo, cantidad, r.kg(), datos, r.observacion(), u.id());
         recalcular(l, List.of(nuevo)); // valida el saldo antes de guardar
         em.persist(nuevo);
         return armarDetalle(l);
@@ -256,6 +262,7 @@ public class LoteService {
                 }
             }
             case VACUNACION, TRATAMIENTO -> aplicarProducto(l, datos, fecha);
+            case TRASLADO -> validarTraslado(l, datos, fecha);
             case OBSERVACION -> {
                 if (r.observacion() == null || r.observacion().isBlank()) {
                     throw invalido("Escribe la observación");
@@ -272,10 +279,82 @@ public class LoteService {
                 if (original.getTipo() == Tipo.INGRESO || original.getTipo() == Tipo.ANULACION) {
                     throw invalido("No se puede anular el ingreso ni otra anulación");
                 }
+                if (original.getTipo() == Tipo.TRASLADO) {
+                    validarAnulacionTraslado(l, original);
+                }
             }
             default -> {
                 // MORTALIDAD, DESCARTE, ALIMENTO: sin más reglas.
             }
+        }
+    }
+
+    /**
+     * Traslado del lote entero a otra finca propia: escritura en las dos, lote
+     * activo, fecha posterior al último traslado (no se reordena la historia),
+     * código libre en el destino y, si trae guía, de TRASLADO, de la finca de
+     * origen, vigente y que ampare a todos los animales del lote.
+     */
+    private void validarTraslado(Lote l, Map<String, Object> datos, Instant fecha) {
+        Object destino = datos.get(ProyeccionLote.DATO_DESTINO);
+        if (destino == null) {
+            throw invalido("Indica la finca de destino");
+        }
+        UUID destinoId = uuid(destino.toString());
+        if (destinoId.equals(l.getEstablecimientoId())) {
+            throw invalido("El lote ya está en esa finca");
+        }
+        if (l.getEstado() != Lote.Estado.ACTIVO) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "El lote está cerrado: no tiene animales que trasladar");
+        }
+        acceso.verificarEscritura(destinoId);
+        Instant ultimo = ProyeccionLote.calcular(
+                eventos.findByClienteIdAndLoteIdOrderByFechaDescRegistradoEnDesc(l.getClienteId(), l.getId()))
+                .ultimoTraslado();
+        if (ultimo != null && !fecha.isAfter(ultimo)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "El lote ya se trasladó el " + ultimo.atZone(AnimalService.ZONA).toLocalDate()
+                            + ": el traslado nuevo tiene que ser posterior");
+        }
+        if (lotes.existeCodigo(destinoId, l.getCodigo())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Ya existe un lote " + l.getCodigo() + " en la finca de destino");
+        }
+        Object ubicacion = datos.get(ProyeccionLote.DATO_UBICACION);
+        if (ubicacion != null && ubicacion.toString().isBlank()) {
+            datos.remove(ProyeccionLote.DATO_UBICACION);
+        } else if (ubicacion != null) {
+            String u = ubicacion.toString().trim();
+            if (u.length() > 80) {
+                throw invalido("La ubicación es muy larga (máximo 80)");
+            }
+            datos.put(ProyeccionLote.DATO_UBICACION, u);
+        }
+        datos.remove(GuiasDeVenta.DATO_NUMERO);
+        Object guiaId = datos.get(GuiasDeVenta.DATO_GUIA);
+        if (guiaId != null) {
+            datos.put(GuiasDeVenta.DATO_NUMERO, guias.validarTrasladoLote(l.getClienteId(), l.getEstablecimientoId(),
+                    guiaId.toString(), l.getId(), l.getCantidadActual(), fecha.atZone(AnimalService.ZONA).toLocalDate()));
+        }
+        datos.put(ProyeccionLote.DATO_DESTINO, destinoId.toString());
+        datos.put(ProyeccionLote.DATO_ORIGEN, l.getEstablecimientoId().toString());
+        // Nombres legibles para el historial (como el número de la guía).
+        datos.put("fincaOrigen", em.find(Establecimiento.class, l.getEstablecimientoId()).getNombre());
+        datos.put("fincaDestino", em.find(Establecimiento.class, destinoId).getNombre());
+    }
+
+    /** Anular un traslado devuelve el lote a la finca anterior: escritura allí y código libre. */
+    private void validarAnulacionTraslado(Lote l, EventoLote traslado) {
+        List<EventoLote> sin = eventos.findByClienteIdAndLoteIdOrderByFechaDescRegistradoEnDesc(l.getClienteId(), l.getId())
+                .stream().filter(e -> !e.getId().equals(traslado.getId())).toList();
+        UUID finca = ProyeccionLote.calcular(sin).establecimientoId();
+        if (finca == null || finca.equals(l.getEstablecimientoId())) {
+            return;
+        }
+        acceso.verificarEscritura(finca);
+        if (lotes.existeCodigo(finca, l.getCodigo())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Ya existe otro lote " + l.getCodigo() + " en la finca a la que volvería");
         }
     }
 

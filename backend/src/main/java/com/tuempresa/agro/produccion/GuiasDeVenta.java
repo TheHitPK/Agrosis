@@ -57,6 +57,13 @@ public class GuiasDeVenta {
         return validar(clienteId, establecimientoId, guiaId, animalId, null, 1, dia, true);
     }
 
+    /** Traslado de un lote entero: la guía de TRASLADO tiene que amparar los {@code cantidad} animales. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public String validarTrasladoLote(UUID clienteId, UUID establecimientoId, String guiaId, UUID loteId,
+                                      int cantidad, LocalDate dia) {
+        return validar(clienteId, establecimientoId, guiaId, null, loteId, cantidad, dia, true);
+    }
+
     private String validar(UUID clienteId, UUID establecimientoId, String guiaId, UUID animalId, UUID loteId,
                            int cantidad, LocalDate dia, boolean traslado) {
         UUID id;
@@ -107,7 +114,7 @@ public class GuiasDeVenta {
         if (loteId != null) {
             int vendidos = jdbc.sql("""
                             SELECT coalesce(sum(e.cantidad), 0) FROM evento_lote e
-                            WHERE e.cliente_id = :cliente AND e.lote_id = :lote AND e.tipo = 'VENTA'
+                            WHERE e.cliente_id = :cliente AND e.lote_id = :lote AND e.tipo IN ('VENTA', 'TRASLADO')
                               AND e.datos ->> 'guiaId' = :guia
                               AND NOT EXISTS (
                                   SELECT 1 FROM evento_lote an
@@ -119,7 +126,8 @@ public class GuiasDeVenta {
                     .query(Integer.class).single();
             if (vendidos + cantidad > g.amparados()) {
                 throw conflicto("La guía " + g.numero() + " ampara " + g.amparados() + " animales de este lote"
-                        + (vendidos > 0 ? " y ya se vendieron " + vendidos : ""));
+                        + (vendidos > 0 ? " y ya se " + (traslado ? "movieron " : "vendieron ") + vendidos
+                                : traslado ? " y el lote tiene " + cantidad : ""));
             }
         }
         return g.numero();
