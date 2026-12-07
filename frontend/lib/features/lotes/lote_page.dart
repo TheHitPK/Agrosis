@@ -291,12 +291,21 @@ class _Contenido extends StatelessWidget {
                   if (i.huevosTotal > 0) Etiqueta('${formatearEntero(i.huevosTotal)} huevos', icono: Icons.egg_outlined),
                   if (i.huevosVendidos > 0) Etiqueta('${formatearEntero(i.huevosVendidos)} huevos vendidos'),
                   if (i.huevosEnExistencia > 0) Etiqueta('${formatearEntero(i.huevosEnExistencia)} sin vender'),
+                  if (i.huevosEnRetiro > 0)
+                    Etiqueta('${formatearEntero(i.huevosEnRetiro)} de retiro (descartados)',
+                        color: esquema.onSurfaceVariant),
                 ]),
               ],
-              if (l.retiroCarneHasta != null) ...[
+              if (l.enRetiro) ...[
                 const SizedBox(height: AgroEspacio.s),
-                Etiqueta('En retiro de carne hasta el ${formatearFecha(l.retiroCarneHasta!)}',
-                    icono: Icons.block_rounded, color: esquema.error),
+                Wrap(spacing: AgroEspacio.s, runSpacing: AgroEspacio.s, children: [
+                  if (l.retiroCarneHasta != null)
+                    Etiqueta('En retiro de carne hasta el ${formatearFecha(l.retiroCarneHasta!)}',
+                        icono: Icons.block_rounded, color: esquema.error),
+                  if (l.retiroHuevoHasta != null)
+                    Etiqueta('Huevos en retiro hasta el ${formatearFecha(l.retiroHuevoHasta!)}',
+                        icono: Icons.block_rounded, color: esquema.error),
+                ]),
               ],
             ],
           ),
@@ -460,6 +469,15 @@ class _RegistroLoteSheetState extends State<RegistroLoteSheet> {
         if (kg != null) _tipo == TipoEventoLote.pesada ? formatearKg(kg) : '${formatearNumero(kg)} kg',
       ].join(' · ');
 
+  /// La fecha elegida cae en el retiro de huevo vigente (uno de antes lo valida el servidor).
+  bool get _enRetiroHuevo {
+    final hasta = _l.retiroHuevoHasta;
+    if (hasta == null) return false;
+    final dia = DateTime(_fecha.year, _fecha.month, _fecha.day);
+    final hoy = DateTime.now();
+    return !dia.isBefore(DateTime(hoy.year, hoy.month, hoy.day)) && !dia.isAfter(hasta);
+  }
+
   Future<void> _guardar() async {
     setState(() => _error = null);
     if (!_form.currentState!.validate()) return;
@@ -469,8 +487,13 @@ class _RegistroLoteSheetState extends State<RegistroLoteSheet> {
       setState(() => _error = 'El lote tiene ${formatearEntero(_l.cantidadActual)} ${_l.animales}');
       return;
     }
+    if (_tipo == TipoEventoLote.ventaHuevos && _enRetiroHuevo) {
+      setState(() => _error = 'Los huevos están en retiro hasta el ${formatearFecha(_l.retiroHuevoHasta!)}: '
+          'no se pueden vender para consumo');
+      return;
+    }
     if (_tipo == TipoEventoLote.ventaHuevos && cantidad != null && cantidad > widget.huevosEnExistencia) {
-      setState(() => _error = 'Hay ${formatearEntero(widget.huevosEnExistencia)} huevos recogidos sin vender');
+      setState(() => _error = 'Hay ${formatearEntero(widget.huevosEnExistencia)} huevos aptos sin vender');
       return;
     }
     setState(() => _enviando = true);
@@ -639,6 +662,14 @@ class _RegistroLoteSheetState extends State<RegistroLoteSheet> {
               ),
             ),
           ]),
+          if (_l.retiroHuevoHasta != null) ...[
+            const SizedBox(height: AgroEspacio.xs),
+            Text(
+              'Retiro hasta el ${formatearFecha(_l.retiroHuevoHasta!)}: los recogidos en esos días se descartan '
+              '(no cuentan para la venta)',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
           sep,
         ];
       case TipoEventoLote.ventaHuevos:
@@ -657,9 +688,16 @@ class _RegistroLoteSheetState extends State<RegistroLoteSheet> {
           ]),
           const SizedBox(height: AgroEspacio.xs),
           Text(
-            'Sin vender: ${formatearEntero(widget.huevosEnExistencia)} huevos · un cartón son 30',
+            'Aptos sin vender: ${formatearEntero(widget.huevosEnExistencia)} huevos · un cartón son 30',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
           ),
+          if (_l.retiroHuevoHasta != null) ...[
+            const SizedBox(height: AgroEspacio.xs),
+            Text(
+              'En retiro hasta el ${formatearFecha(_l.retiroHuevoHasta!)}: hasta entonces no se venden',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
           sep,
           texto('Comprador (opcional)'),
           sep,

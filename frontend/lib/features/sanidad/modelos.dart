@@ -52,6 +52,7 @@ class Producto {
         unidad = j['unidad'] as String,
         retiroCarneDias = j['retiroCarneDias'] as int,
         retiroLecheDias = j['retiroLecheDias'] as int,
+        retiroHuevoDias = j['retiroHuevoDias'] as int? ?? 0,
         costoUnidadUsd = (j['costoUnidadUsd'] as num?)?.toDouble();
 
   final String id;
@@ -61,13 +62,15 @@ class Producto {
   final String unidad;
   final int retiroCarneDias;
   final int retiroLecheDias;
+  final int retiroHuevoDias;
   final double? costoUnidadUsd;
 
   String get retiroTexto {
-    if (retiroCarneDias == 0 && retiroLecheDias == 0) return 'Sin retiro';
+    if (retiroCarneDias == 0 && retiroLecheDias == 0 && retiroHuevoDias == 0) return 'Sin retiro';
     return [
       if (retiroCarneDias > 0) 'carne $retiroCarneDias d',
       if (retiroLecheDias > 0) 'leche $retiroLecheDias d',
+      if (retiroHuevoDias > 0) 'huevo $retiroHuevoDias d',
     ].join(' · ');
   }
 }

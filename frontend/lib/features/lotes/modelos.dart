@@ -80,7 +80,8 @@ class Lote {
         muertes = (j['muertes'] as num).toInt(),
         mortalidadPct = (j['mortalidadPct'] as num?)?.toDouble(),
         pesoPromedioKg = (j['pesoPromedioKg'] as num?)?.toDouble(),
-        retiroCarneHasta = j['retiroCarneHasta'] == null ? null : DateTime.parse(j['retiroCarneHasta'] as String);
+        retiroCarneHasta = j['retiroCarneHasta'] == null ? null : DateTime.parse(j['retiroCarneHasta'] as String),
+        retiroHuevoHasta = j['retiroHuevoHasta'] == null ? null : DateTime.parse(j['retiroHuevoHasta'] as String);
 
   final String id;
   final String establecimientoId;
@@ -100,6 +101,11 @@ class Lote {
   final double? mortalidadPct;
   final double? pesoPromedioKg;
   final DateTime? retiroCarneHasta;
+
+  /// Hasta ese día los huevos no se venden (null = hoy no está en retiro).
+  final DateTime? retiroHuevoHasta;
+
+  bool get enRetiro => retiroCarneHasta != null || retiroHuevoHasta != null;
 
   String get animales => nombreAnimales(especieId, cantidad: cantidadActual);
 
@@ -128,7 +134,8 @@ class IndicadoresLote {
         vendidos = (j['vendidos'] as num).toInt(),
         kgVendidos = (j['kgVendidos'] as num).toDouble(),
         huevosVendidos = (j['huevosVendidos'] as num? ?? 0).toInt(),
-        huevosEnExistencia = (j['huevosEnExistencia'] as num? ?? 0).toInt();
+        huevosEnExistencia = (j['huevosEnExistencia'] as num? ?? 0).toInt(),
+        huevosEnRetiro = (j['huevosEnRetiro'] as num? ?? 0).toInt();
 
   final double? mortalidadPct;
   final double? conversion;
@@ -143,8 +150,11 @@ class IndicadoresLote {
   final double kgVendidos;
   final int huevosVendidos;
 
-  /// Recogidos − rotos − vendidos.
+  /// Aptos para la venta: recogidos fuera del retiro − rotos − vendidos.
   final int huevosEnExistencia;
+
+  /// Recogidos durante un retiro de huevo: se descartan.
+  final int huevosEnRetiro;
 }
 
 class EventoLote {

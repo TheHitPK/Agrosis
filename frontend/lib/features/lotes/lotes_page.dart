@@ -166,7 +166,7 @@ class _FilaLote extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text('${formatearEntero(l.cantidadActual)} ${l.animales}', style: t.titleSmall),
-                  if (l.retiroCarneHasta != null)
+                  if (l.enRetiro)
                     Text('En retiro', style: t.labelSmall?.copyWith(color: esquema.error))
                   else if (l.mortalidadPct != null && l.mortalidadPct! > 0)
                     Text('Mortalidad ${formatearNumero(l.mortalidadPct!)} %',

@@ -130,7 +130,7 @@ void main() {
     await tester.enterText(find.widgetWithText(TextFormField, 'Precio total'), '90');
     await tester.tap(find.text('Guardar'));
     await tester.pumpAndSettle();
-    expect(find.text('Hay 580 huevos recogidos sin vender'), findsOneWidget);
+    expect(find.text('Hay 580 huevos aptos sin vender'), findsOneWidget);
     expect(enviado, isNull);
 
     await tester.enterText(find.widgetWithText(TextFormField, 'Huevos vendidos'), '360');
@@ -141,6 +141,54 @@ void main() {
     expect(enviado!['tipo'], 'VENTA_HUEVOS');
     expect(enviado!['cantidad'], 360);
     expect(enviado!['datos'], {'precioUsd': 54, 'comprador': 'Bodega'});
+  });
+
+  testWidgets('con los huevos en retiro avisa y no deja venderlos hoy', (tester) async {
+    Map<String, dynamic>? enviado;
+    final hasta = DateTime.now().add(const Duration(days: 5));
+    final hastaIso = '${hasta.year}-${'${hasta.month}'.padLeft(2, '0')}-${'${hasta.day}'.padLeft(2, '0')}';
+    final d = _detalle(actual: 100, muertes: 0);
+    final detalle = {
+      ...d,
+      'lote': {
+        ...d['lote'] as Map, 'especieId': 5, 'especie': 'Gallina ponedora', 'proposito': 'POSTURA',
+        'retiroHuevoHasta': hastaIso,
+      },
+      'indicadores': {...d['indicadores'] as Map, 'huevosTotal': 900, 'huevosEnExistencia': 300, 'huevosEnRetiro': 400},
+    };
+    final api = ApiClient(
+      baseUrl: 'http://api',
+      cliente: MockClient((r) async {
+        if (r.method == 'GET' && r.url.path == '/api/lotes/l1') return _json(detalle);
+        if (r.method == 'POST') enviado = jsonDecode(r.body) as Map<String, dynamic>;
+        return http.Response('no', 404);
+      }),
+    );
+    final sesion = Sesion(api, local: AlmacenMemoria())
+      ..perfil = const Perfil(
+        usuarioId: 'u1', nombre: 'Titular', email: 'yo@x.ve', rol: Rol.admin, clienteId: 'c1', clienteNombre: 'Hato',
+      );
+
+    await tester.binding.setSurfaceSize(const Size(500, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: LotePage(sesion: sesion, loteId: 'l1')));
+    await tester.pumpAndSettle();
+    final fecha = '${'${hasta.day}'.padLeft(2, '0')}/${'${hasta.month}'.padLeft(2, '0')}/${hasta.year}';
+    expect(find.textContaining('Huevos en retiro hasta el $fecha', findRichText: true), findsOneWidget);
+    expect(find.text('400 de retiro (descartados)'), findsOneWidget);
+    expect(find.text('300 sin vender'), findsOneWidget);
+
+    await tester.tap(find.text('Registrar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Venta de huevos'));
+    await tester.pumpAndSettle();
+    expect(find.text('En retiro hasta el $fecha: hasta entonces no se venden'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextFormField, 'Huevos vendidos'), '30');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Precio total'), '5');
+    await tester.tap(find.text('Guardar'));
+    await tester.pumpAndSettle();
+    expect(find.text('Los huevos están en retiro hasta el $fecha: no se pueden vender para consumo'), findsOneWidget);
+    expect(enviado, isNull);
   });
 
   testWidgets('la ficha del lote muestra el costo y el resultado', (tester) async {

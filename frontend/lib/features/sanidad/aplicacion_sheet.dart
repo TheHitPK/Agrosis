@@ -397,6 +397,7 @@ class _DialogoProductoState extends State<_DialogoProducto> {
   final _principio = TextEditingController();
   final _retiroCarne = TextEditingController(text: '0');
   final _retiroLeche = TextEditingController(text: '0');
+  final _retiroHuevo = TextEditingController(text: '0');
   final _costo = TextEditingController();
   TipoProducto _tipo = TipoProducto.vacuna;
   String _unidad = 'ml';
@@ -405,7 +406,7 @@ class _DialogoProductoState extends State<_DialogoProducto> {
 
   @override
   void dispose() {
-    for (final c in [_nombre, _principio, _retiroCarne, _retiroLeche, _costo]) {
+    for (final c in [_nombre, _principio, _retiroCarne, _retiroLeche, _retiroHuevo, _costo]) {
       c.dispose();
     }
     super.dispose();
@@ -430,6 +431,7 @@ class _DialogoProductoState extends State<_DialogoProducto> {
         'unidad': _unidad,
         'retiroCarneDias': int.parse(_retiroCarne.text.trim()),
         'retiroLecheDias': int.parse(_retiroLeche.text.trim()),
+        'retiroHuevoDias': int.parse(_retiroHuevo.text.trim()),
         'costoUnidadUsd': ?leerNumero(_costo.text),
       });
       if (mounted) Navigator.of(context).pop(Producto.desdeJson(r as Map<String, dynamic>));
@@ -492,8 +494,17 @@ class _DialogoProductoState extends State<_DialogoProducto> {
                   ),
                 ),
               ]),
+              sep,
+              TextFormField(
+                controller: _retiroHuevo,
+                decoration: const InputDecoration(
+                    labelText: 'Retiro huevo', suffixText: 'días', helperText: 'Aves y patos de postura'),
+                keyboardType: TextInputType.number,
+                validator: _dias,
+              ),
               const SizedBox(height: AgroEspacio.xs),
-              Text('Lo indica la etiqueta del producto. La app no deja vender el animal antes de que termine.',
+              Text('Lo indica la etiqueta del producto. La app no deja vender el animal (ni los huevos) antes de que '
+                  'termine.',
                   style: Theme.of(context).textTheme.bodySmall),
               sep,
               Row(children: [
