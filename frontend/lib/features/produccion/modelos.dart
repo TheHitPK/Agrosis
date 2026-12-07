@@ -85,7 +85,9 @@ enum TipoEvento {
   // Aplicaciones de productos: se registran desde "Aplicar medicamento" (necesitan el botiquín).
   vacunacion('VACUNACION', 'Vacunación', Icons.vaccines_outlined, usuario: false),
   desparasitacion('DESPARASITACION', 'Desparasitación', Icons.bug_report_outlined, usuario: false),
-  tratamiento('TRATAMIENTO', 'Tratamiento', Icons.medication_outlined, usuario: false);
+  tratamiento('TRATAMIENTO', 'Tratamiento', Icons.medication_outlined, usuario: false),
+  // Se registra desde "Trasladar a otra finca" (elige la finca, el rodeo y la guía).
+  traslado('TRASLADO', 'Traslado a otra finca', Icons.local_shipping_outlined, usuario: false);
 
   const TipoEvento(this.codigo, this.etiqueta, this.icono, {this.soloHembras = false, this.usuario = true});
   final String codigo;

@@ -17,6 +17,7 @@ import '../peso_foto/estimar_peso_page.dart';
 import '../sanidad/aplicacion_sheet.dart';
 import 'modelos.dart';
 import 'nuevo_evento_sheet.dart';
+import 'traslado_page.dart';
 
 /// Ficha del animal: datos, indicadores e historial de eventos.
 class AnimalPage extends StatefulWidget {
@@ -152,6 +153,22 @@ class _AnimalPageState extends State<AnimalPage> {
     }
   }
 
+  Future<void> _trasladar() async {
+    final a = _detalle!.animal;
+    final ok = await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => TrasladoPage(
+        api: _api,
+        establecimientoId: a.establecimientoId ?? widget.establecimiento.id,
+        animales: [AnimalRef(a.id, a.identificacion, a.nombre)],
+      ),
+    ));
+    if (ok != true || !mounted) return;
+    // Ya no es de esta finca: se vuelve a la lista, que se recarga.
+    final mensajero = ScaffoldMessenger.of(context);
+    Navigator.of(context).pop();
+    mensajero.showSnackBar(SnackBar(content: Text('${a.identificacion} trasladado')));
+  }
+
   void _abrirOtro(String id) {
     Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => AnimalPage(sesion: widget.sesion, animalId: id, establecimiento: widget.establecimiento),
@@ -173,6 +190,12 @@ class _AnimalPageState extends State<AnimalPage> {
             tooltip: 'QR del arete',
             icon: const Icon(Icons.qr_code_2_rounded),
             onPressed: () => mostrarQrAnimal(context, detalle: d!, finca: widget.establecimiento.nombre),
+          ),
+        if (d != null && activo && puedeEscribir)
+          IconButton(
+            tooltip: 'Trasladar a otra finca',
+            icon: const Icon(Icons.local_shipping_outlined),
+            onPressed: _trasladar,
           ),
       ],
       botonFlotante: d != null && activo && puedeEscribir
@@ -849,6 +872,7 @@ String describirEvento(Evento e) {
     if (d['origen'] == 'COMPRA') 'Compra',
     if (d['origen'] == 'INVENTARIO_INICIAL') 'Inventario inicial',
     if (d['partosPrevios'] != null) '${d['partosPrevios']} partos previos',
+    if (d['fincaDestino'] != null) 'De ${d['fincaOrigen'] ?? '¿?'} a ${d['fincaDestino']}',
     if (d['precioUsd'] != null) 'USD ${formatearNumero(d['precioUsd'] as num, decimales: 2)}',
     if (d['comprador'] != null) '${d['comprador']}',
     if (d['guiaMovilizacion'] != null) 'Guía ${d['guiaMovilizacion']}',

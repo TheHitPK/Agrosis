@@ -17,6 +17,7 @@ import '../finanzas/factura.dart';
 import '../lotes/modelos.dart';
 import '../offline/barra_sincronizacion.dart';
 import '../produccion/modelos.dart';
+import '../produccion/traslado_page.dart';
 import '../produccion/venta_varios_page.dart';
 
 // ---------------------------------------------------------------------------
@@ -1056,17 +1057,37 @@ class _GuiaPageState extends State<GuiaPage> {
     if (ok == true && mounted) _cargar();
   }
 
+  Future<void> _trasladar(Guia g, List<AnimalRef> porMover) async {
+    final ok = await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => TrasladoPage(api: _api, establecimientoId: g.establecimientoId, animales: porMover, guia: g),
+    ));
+    if (ok == true && mounted) _cargar();
+  }
+
   Widget _amparo(Guia g, bool puedeEscribir) {
     final t = Theme.of(context).textTheme;
     final esquema = Theme.of(context).colorScheme;
     final porVender = [for (final a in g.animales) if (!a.vendido) a.animal];
-    final puedeVender = puedeEscribir && g.estado == EstadoGuia.vigente && g.motivo != MotivoGuia.traslado;
+    final esTraslado = g.motivo == MotivoGuia.traslado;
+    final vigente = puedeEscribir && g.estado == EstadoGuia.vigente;
+    final puedeVender = vigente && !esTraslado;
     return PanelVidrio(
       padding: const EdgeInsets.all(AgroEspacio.m),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('Qué ampara', style: t.titleMedium),
-        Text('${formatearEntero(g.cabezas)} cabezas · ${formatearEntero(g.vendidos)} vendidas con esta guía',
+        Text(
+            '${formatearEntero(g.cabezas)} cabezas · ${formatearEntero(g.vendidos)} '
+            '${esTraslado ? 'trasladadas' : 'vendidas'} con esta guía',
             style: t.bodySmall?.copyWith(color: esquema.onSurfaceVariant)),
+        if (vigente && esTraslado && porVender.isNotEmpty) ...[
+          const SizedBox(height: AgroEspacio.s),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
+            onPressed: () => _trasladar(g, porVender),
+            icon: const Icon(Icons.local_shipping_outlined),
+            label: Text(porVender.length == 1 ? 'Trasladar el animal' : 'Trasladar los ${porVender.length} que faltan'),
+          ),
+        ],
         if (puedeVender && porVender.length > 1) ...[
           const SizedBox(height: AgroEspacio.s),
           FilledButton.icon(
@@ -1084,7 +1105,7 @@ class _GuiaPageState extends State<GuiaPage> {
             leading: Icon(a.vendido ? Icons.check_circle_outline : Icons.circle_outlined,
                 color: a.vendido ? esquema.primary : esquema.onSurfaceVariant),
             title: Text(a.animal.titulo),
-            trailing: a.vendido ? const Etiqueta('Vendido') : null,
+            trailing: a.vendido ? Etiqueta(esTraslado ? 'Trasladado' : 'Vendido') : null,
           ),
         for (final l in g.lotes)
           ListTile(

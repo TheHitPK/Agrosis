@@ -17,6 +17,8 @@ import 'animal_page.dart';
 import 'indicadores_peso_page.dart';
 import 'modelos.dart';
 import 'nuevo_animal_sheet.dart';
+import 'traslado_page.dart';
+import 'venta_varios_page.dart';
 
 /// Detalle de un establecimiento: resumen del hato y lista de animales.
 class EstablecimientoPage extends StatefulWidget {
@@ -36,11 +38,63 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
   String? _categoria;
   bool _incluirBajas = false;
 
+  /// Animales elegidos para vender o trasladar juntos; null = no se está eligiendo.
+  Set<String>? _seleccion;
+  List<Animal> _ultimos = const [];
+
   String get _ruta => '/api/establecimientos/${widget.establecimiento.id}';
 
   Future<List<Animal>> _cargar() async {
     final datos = await widget.sesion.api.leer('$_ruta/animales?incluirBajas=$_incluirBajas') as List<dynamic>;
-    return datos.map((a) => Animal.desdeJson(a as Map<String, dynamic>)).toList();
+    final lista = datos.map((a) => Animal.desdeJson(a as Map<String, dynamic>)).toList();
+    _ultimos = lista;
+    return lista;
+  }
+
+  void _alternar(Animal a) {
+    if (a.estado != EstadoAnimal.activo) return;
+    setState(() => _seleccion!.contains(a.id) ? _seleccion!.remove(a.id) : _seleccion!.add(a.id));
+  }
+
+  List<AnimalRef> get _elegidos => [
+        for (final a in _ultimos)
+          if (_seleccion?.contains(a.id) ?? false) AnimalRef(a.id, a.identificacion, a.nombre),
+      ];
+
+  Future<void> _accionVarios(Widget Function(List<AnimalRef>) pantalla, String hecho) async {
+    final elegidos = _elegidos;
+    final ok = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => pantalla(elegidos)));
+    if (ok != true || !mounted) return;
+    setState(() => _seleccion = null);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(hecho)));
+    _recargar();
+  }
+
+  Widget? _botonesSeleccion() {
+    final n = _seleccion!.length;
+    final api = widget.sesion.api;
+    final finca = widget.establecimiento.id;
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      FloatingActionButton.extended(
+        heroTag: 'trasladar',
+        onPressed: n == 0
+            ? null
+            : () => _accionVarios(
+                (a) => TrasladoPage(api: api, establecimientoId: finca, animales: a), 'Traslado registrado'),
+        icon: const Icon(Icons.local_shipping_outlined),
+        label: Text('Trasladar ($n)'),
+      ),
+      const SizedBox(width: AgroEspacio.s),
+      FloatingActionButton.extended(
+        heroTag: 'vender',
+        onPressed: n == 0
+            ? null
+            : () => _accionVarios(
+                (a) => VentaVariosPage(api: api, establecimientoId: finca, animales: a), 'Venta registrada'),
+        icon: const Icon(Icons.sell_outlined),
+        label: Text('Vender ($n)'),
+      ),
+    ]);
   }
 
   Future<void> _recargar() async {
@@ -101,10 +155,21 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
   @override
   Widget build(BuildContext context) {
     final puedeEscribir = widget.sesion.perfil!.rol.puedeEscribir;
+    final eligiendo = _seleccion != null;
     return PantallaHierbas(
       titulo: widget.establecimiento.nombre,
-      subtitulo: widget.establecimiento.ubicacionTexto,
+      subtitulo: eligiendo
+          ? 'Toca los animales para elegirlos · ${_seleccion!.length} elegidos'
+          : widget.establecimiento.ubicacionTexto,
       acciones: [
+        if (puedeEscribir)
+          IconButton(
+            tooltip: eligiendo ? 'Terminar de elegir' : 'Elegir varios para vender o trasladar',
+            isSelected: eligiendo,
+            icon: const Icon(Icons.checklist_rounded),
+            selectedIcon: const Icon(Icons.close_rounded),
+            onPressed: () => setState(() => _seleccion = eligiendo ? null : <String>{}),
+          ),
         IconButton(
           tooltip: 'Escanear arete (QR)',
           icon: const Icon(Icons.qr_code_scanner_rounded),
@@ -167,7 +232,9 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
           },
         ),
       ],
-      botonFlotante: puedeEscribir
+      botonFlotante: eligiendo
+          ? _botonesSeleccion()
+          : puedeEscribir
           ? FloatingActionButton.extended(
               onPressed: _nuevo,
               icon: const Icon(Icons.add),
@@ -256,7 +323,14 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
                     sliver: SliverList.separated(
                       itemCount: visibles.length,
                       separatorBuilder: (_, _) => const SizedBox(height: AgroEspacio.s),
-                      itemBuilder: (_, i) => _FilaAnimal(visibles[i], api: widget.sesion.api, alTocar: () => _abrir(visibles[i].id)),
+                      itemBuilder: (_, i) => _FilaAnimal(
+                        visibles[i],
+                        api: widget.sesion.api,
+                        elegido: eligiendo && visibles[i].estado == EstadoAnimal.activo
+                            ? _seleccion!.contains(visibles[i].id)
+                            : null,
+                        alTocar: eligiendo ? () => _alternar(visibles[i]) : () => _abrir(visibles[i].id),
+                      ),
                     ),
                   ),
               ],
@@ -349,11 +423,14 @@ class _Resumen extends StatelessWidget {
 }
 
 class _FilaAnimal extends StatelessWidget {
-  const _FilaAnimal(this.a, {required this.api, required this.alTocar});
+  const _FilaAnimal(this.a, {required this.api, required this.alTocar, this.elegido});
 
   final Animal a;
   final ApiClient api;
   final VoidCallback alTocar;
+
+  /// Al elegir varios: si está elegido (null = no se está eligiendo o no se puede elegir).
+  final bool? elegido;
 
   @override
   Widget build(BuildContext context) {
@@ -372,6 +449,12 @@ class _FilaAnimal extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: AgroEspacio.m, vertical: 12),
         child: Row(
           children: [
+            if (elegido != null)
+              Checkbox(
+                value: elegido,
+                semanticLabel: 'Elegir ${a.identificacion}',
+                onChanged: (_) => alTocar(),
+              ),
             FotoAnimal(api: api, animal: a, tamano: 44),
             const SizedBox(width: AgroEspacio.m),
             Expanded(
