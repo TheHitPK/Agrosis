@@ -393,6 +393,87 @@ class GuiasIntegracionTest extends IntegracionBase {
     }
 
     @Test
+    void partirUnLoteYLlevarUnaParteAOtraFinca() {
+        String destino = (String) post(t, "/api/establecimientos", Map.of("nombre", "El Destino")).get("id");
+        String ev = "/api/lotes/" + lote + "/eventos";
+        post(t, ev, Map.of("id", UUID.randomUUID().toString(), "tipo", "PESADA", "kg", 40, "cantidad", 20,
+                "fecha", Instant.now().minus(5, ChronoUnit.DAYS).toString()));
+        var producto = post(t, "/api/sanidad/productos", Map.of("nombre", "Enrofloxacina", "tipo", "ANTIBIOTICO",
+                "unidad", "ml", "retiroCarneDias", 8));
+        post(t, ev, Map.of("id", UUID.randomUUID().toString(), "tipo", "TRATAMIENTO",
+                "fecha", Instant.now().minus(2, ChronoUnit.DAYS).toString(),
+                "datos", Map.of("productoId", producto.get("id"))));
+        String guiaId = UUID.randomUUID().toString();
+        post(t, ruta("/guias"), guia(guiaId, "SIG-P1", "TRASLADO", hoy.minusDays(3), hoy, null,
+                List.of(Map.of("loteId", lote, "cantidad", 200))));
+
+        String nuevo = UUID.randomUUID().toString();
+        String division = "/api/lotes/" + lote + "/division";
+        Map<String, Object> pedido = new HashMap<>(Map.of("id", nuevo, "codigo", "G1-L2", "cantidad", 500,
+                "destinoId", destino, "guiaId", guiaId, "ubicacion", "Galpón 1"));
+        // Entero no: para eso está el traslado. Más de lo que ampara la guía, tampoco.
+        assertThat(postFallido(t, division, pedido)).isEqualTo(HttpStatus.BAD_REQUEST);
+        pedido.put("cantidad", 250);
+        assertThat(postFallido(t, division, pedido)).isEqualTo(HttpStatus.CONFLICT);
+        // Por /eventos no entra.
+        assertThat(postFallido(t, ev, Map.of("tipo", "DIVISION", "cantidad", 10))).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        pedido.put("cantidad", 200);
+        var ficha = post(t, division, pedido);
+        var nuevoLote = (Map<String, Object>) ficha.get("lote");
+        assertThat(nuevoLote).containsEntry("id", nuevo).containsEntry("establecimientoId", destino)
+                .containsEntry("codigo", "G1-L2").containsEntry("cantidadActual", 200)
+                .containsEntry("ubicacion", "Galpón 1").containsEntry("estado", "ACTIVO");
+        assertThat(num(nuevoLote, "pesoPromedioKg")).isEqualTo(40.0);
+        assertThat(nuevoLote.get("retiroCarneHasta")).isEqualTo(hoy.minusDays(2).plusDays(8).toString());
+        assertThat(((Number) nuevoLote.get("edadDias")).intValue()).isEqualTo(30);
+        // Reenviar no duplica.
+        post(t, division, pedido);
+        var origen = get(t, "/api/lotes/" + lote);
+        assertThat((Map<String, Object>) origen.get("lote")).containsEntry("cantidadActual", 300);
+        assertThat((Map<String, Object>) origen.get("indicadores")).containsEntry("separados", 200);
+        Map<String, Object> salida = ((List<Map<String, Object>>) origen.get("eventos")).getFirst();
+        assertThat(salida).containsEntry("tipo", "DIVISION").containsEntry("cantidad", 200);
+        assertThat((Map<String, Object>) salida.get("datos")).containsEntry("guiaMovilizacion", "SIG-P1")
+                .containsEntry("fincaDestino", "El Destino").containsEntry("codigoNuevo", "G1-L2");
+        assertThat(get(t, "/api/guias/" + guiaId)).containsEntry("vendidos", 200).containsEntry("estado", "USADA");
+        assertThat(getLista(t, "/api/establecimientos/" + destino + "/lotes")).hasSize(1);
+        // En la misma finca no lleva guía; el código no se repite.
+        assertThat(postFallido(t, division, Map.of("id", UUID.randomUUID().toString(), "codigo", "G1-L3",
+                "cantidad", 10, "guiaId", guiaId))).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(postFallido(t, division, Map.of("id", UUID.randomUUID().toString(), "codigo", "g1-l1",
+                "cantidad", 10))).isEqualTo(HttpStatus.CONFLICT);
+
+        // Con registros en el lote nuevo no se anula la división.
+        String salidaId = (String) salida.get("id");
+        Map<String, Object> anular = Map.of("id", UUID.randomUUID().toString(), "tipo", "ANULACION",
+                "datos", Map.of("eventoId", salidaId));
+        String muerte = UUID.randomUUID().toString();
+        post(t, "/api/lotes/" + nuevo + "/eventos", Map.of("id", muerte, "tipo", "MORTALIDAD", "cantidad", 2));
+        assertThat(postFallido(t, ev, anular)).isEqualTo(HttpStatus.CONFLICT);
+        // Sin ellos, los animales vuelven y el lote nuevo queda cerrado en cero.
+        post(t, "/api/lotes/" + nuevo + "/eventos", Map.of("id", UUID.randomUUID().toString(), "tipo", "ANULACION",
+                "datos", Map.of("eventoId", muerte)));
+        assertThat(postFallido(t, ev, anular)).isEqualTo(HttpStatus.CONFLICT); // la anulación también cuenta
+    }
+
+    @Test
+    void anularUnaDivisionDevuelveLosAnimales() {
+        String nuevo = UUID.randomUUID().toString();
+        post(t, "/api/lotes/" + lote + "/division", Map.of("id", nuevo, "codigo", "G1-L2", "cantidad", 100));
+        var origen = get(t, "/api/lotes/" + lote);
+        assertThat((Map<String, Object>) origen.get("lote")).containsEntry("cantidadActual", 400);
+        String salidaId = (String) ((List<Map<String, Object>>) origen.get("eventos")).getFirst().get("id");
+
+        var vuelto = post(t, "/api/lotes/" + lote + "/eventos", Map.of("id", UUID.randomUUID().toString(),
+                "tipo", "ANULACION", "datos", Map.of("eventoId", salidaId)));
+        assertThat((Map<String, Object>) vuelto.get("lote")).containsEntry("cantidadActual", 500);
+        assertThat((Map<String, Object>) get(t, "/api/lotes/" + nuevo).get("lote"))
+                .containsEntry("estado", "CERRADO").containsEntry("cantidadActual", 0);
+        assertThat(getLista(t, ruta("/lotes"))).hasSize(1);
+    }
+
+    @Test
     void laCuentaPuedeExigirLaGuiaEnLasVentas() {
         // Por defecto no se exige.
         assertThat((Map<String, Object>) get(t, "/api/auth/yo").get("cliente")).containsEntry("exigirGuiaVenta", false);

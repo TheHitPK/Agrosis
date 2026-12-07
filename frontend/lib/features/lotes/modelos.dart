@@ -45,7 +45,8 @@ enum TipoEventoLote {
   descarte('DESCARTE', 'Descarte', Icons.remove_circle_outline),
   observacion('OBSERVACION', 'Observación', Icons.notes_rounded),
   anulacion('ANULACION', 'Anulación', Icons.undo_rounded, usuario: false),
-  traslado('TRASLADO', 'Traslado a otra finca', Icons.local_shipping_outlined, usuario: false);
+  traslado('TRASLADO', 'Traslado a otra finca', Icons.local_shipping_outlined, usuario: false),
+  division('DIVISION', 'Separados a otro lote', Icons.call_split_rounded, usuario: false);
 
   const TipoEventoLote(this.codigo, this.etiqueta, this.icono, {this.usuario = true});
   final String codigo;
@@ -57,7 +58,7 @@ enum TipoEventoLote {
 
   static TipoEventoLote desde(String c) => values.firstWhere((t) => t.codigo == c);
 
-  bool get esSalida => this == mortalidad || this == descarte || this == venta;
+  bool get esSalida => this == mortalidad || this == descarte || this == venta || this == division;
   bool get aplicaProducto => this == vacunacion || this == tratamiento;
 }
 
@@ -135,7 +136,8 @@ class IndicadoresLote {
         kgVendidos = (j['kgVendidos'] as num).toDouble(),
         huevosVendidos = (j['huevosVendidos'] as num? ?? 0).toInt(),
         huevosEnExistencia = (j['huevosEnExistencia'] as num? ?? 0).toInt(),
-        huevosEnRetiro = (j['huevosEnRetiro'] as num? ?? 0).toInt();
+        huevosEnRetiro = (j['huevosEnRetiro'] as num? ?? 0).toInt(),
+        separados = (j['separados'] as num? ?? 0).toInt();
 
   final double? mortalidadPct;
   final double? conversion;
@@ -155,6 +157,9 @@ class IndicadoresLote {
 
   /// Recogidos durante un retiro de huevo: se descartan.
   final int huevosEnRetiro;
+
+  /// Pasaron a otro lote al partirlo.
+  final int separados;
 }
 
 class EventoLote {
@@ -190,8 +195,13 @@ class EventoLote {
         TipoEventoLote.alimento => '${formatearNumero(kg ?? 0)} kg',
         TipoEventoLote.vacunacion || TipoEventoLote.tratamiento => datos['producto']?.toString() ?? '',
         TipoEventoLote.traslado => 'De ${datos['fincaOrigen'] ?? '?'} a ${datos['fincaDestino'] ?? '?'}',
+        TipoEventoLote.division => '${n(cantidad ?? 0)} al lote ${datos['codigoNuevo'] ?? '?'}',
         _ => '',
       },
+      if (tipo == TipoEventoLote.division && datos['fincaDestino'] != null) 'en ${datos['fincaDestino']}',
+      if (tipo == TipoEventoLote.division && datos['guiaMovilizacion'] != null) 'guía ${datos['guiaMovilizacion']}',
+      if (tipo == TipoEventoLote.ingreso && datos['origenCodigo'] != null) 'separados del lote ${datos['origenCodigo']}',
+      if (tipo == TipoEventoLote.ingreso && datos['fincaOrigen'] != null) 'desde ${datos['fincaOrigen']}',
       if (tipo == TipoEventoLote.ingreso && kg != null) 'promedio ${formatearKg(kg!)}',
       if (tipo == TipoEventoLote.venta && kg != null) '${formatearNumero(kg!)} kg',
       if ((tipo == TipoEventoLote.venta || tipo == TipoEventoLote.ventaHuevos) && datos['precioUsd'] != null)

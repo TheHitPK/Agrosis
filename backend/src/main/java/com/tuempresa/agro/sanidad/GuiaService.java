@@ -325,7 +325,7 @@ public class GuiaService {
         Map<UUID, Map<UUID, Integer>> porLote = new HashMap<>();
         jdbc.sql("""
                         SELECT e.datos ->> 'guiaId', e.lote_id, sum(e.cantidad)::int FROM evento_lote e
-                        WHERE e.cliente_id = :cliente AND e.tipo IN ('VENTA', 'TRASLADO') AND e.datos ->> 'guiaId' IN (:ids)
+                        WHERE e.cliente_id = :cliente AND e.tipo IN ('VENTA', 'TRASLADO', 'DIVISION') AND e.datos ->> 'guiaId' IN (:ids)
                           AND NOT EXISTS (
                               SELECT 1 FROM evento_lote an
                               WHERE an.cliente_id = e.cliente_id AND an.lote_id = e.lote_id

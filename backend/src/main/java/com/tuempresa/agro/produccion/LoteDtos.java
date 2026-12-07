@@ -47,6 +47,24 @@ public final class LoteDtos {
             @Size(max = 2000) String observacion) {
     }
 
+    /**
+     * Partir un lote: {@code cantidad} animales pasan a un lote nuevo con id
+     * {@code id} (lo genera la app: reenviar no duplica) y código {@code codigo},
+     * en la misma finca o en {@code destinoId} (otra propia; la guía, de TRASLADO).
+     */
+    public record DivisionLoteRequest(
+            @NotNull UUID id,
+            @NotBlank @Size(max = 40) String codigo,
+            @NotNull @Positive @Max(1_000_000) Integer cantidad,
+            /** Por defecto, ahora. */
+            Instant fecha,
+            /** Null = la misma finca. */
+            UUID destinoId,
+            @Size(max = 80) String ubicacion,
+            UUID guiaId,
+            @Size(max = 2000) String observacion) {
+    }
+
     public record LoteResumen(
             UUID id,
             UUID establecimientoId,
@@ -97,7 +115,9 @@ public final class LoteDtos {
             /** Aptos para la venta: recogidos fuera del retiro − rotos − vendidos. */
             long huevosEnExistencia,
             /** Recogidos durante un retiro de huevo: se descartan. */
-            long huevosEnRetiro) {
+            long huevosEnRetiro,
+            /** Animales que pasaron a otro lote al partirlo. */
+            int separados) {
     }
 
     public record EventoLoteDto(

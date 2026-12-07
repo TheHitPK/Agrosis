@@ -15,6 +15,7 @@ import '../produccion/modelos.dart' show instanteIso;
 import '../sanidad/guias.dart';
 import '../sanidad/modelos.dart' show Producto;
 import 'modelos.dart';
+import 'division_lote_page.dart';
 import 'traslado_lote_page.dart';
 
 /// Ficha de un lote: existencias, indicadores e historial.
@@ -101,6 +102,15 @@ class _LotePageState extends State<LotePage> {
     mensajero.showSnackBar(SnackBar(content: Text('${l.codigo} trasladado')));
   }
 
+  Future<void> _partir(Lote l) async {
+    final aviso = await Navigator.of(context).push<String>(MaterialPageRoute(
+      builder: (_) => DivisionLotePage(api: widget.sesion.api, lote: l),
+    ));
+    if (aviso == null || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(aviso)));
+    _recargar();
+  }
+
   Future<void> _anular(LoteDetalle d, EventoLote e) async {
     final motivo = TextEditingController();
     final ok = await showDialog<bool>(
@@ -161,6 +171,12 @@ class _LotePageState extends State<LotePage> {
           titulo: d?.lote.codigo ?? 'Lote',
           subtitulo: d?.lote.detalle,
           acciones: [
+            if (d != null && d.lote.activo && puedeEscribir && d.lote.cantidadActual > 1)
+              IconButton(
+                tooltip: 'Partir el lote',
+                icon: const Icon(Icons.call_split_rounded),
+                onPressed: () => _partir(d.lote),
+              ),
             if (d != null && d.lote.activo && puedeEscribir)
               IconButton(
                 tooltip: 'Trasladar a otra finca',
@@ -281,13 +297,15 @@ class _Contenido extends StatelessWidget {
                 ].join(' · '),
                 style: t.bodySmall?.copyWith(color: esquema.onSurfaceVariant),
               ),
-              if (i.vendidos > 0 || i.descartes > 0 || i.huevosTotal > 0) ...[
+              if (i.vendidos > 0 || i.descartes > 0 || i.huevosTotal > 0 || i.separados > 0) ...[
                 const SizedBox(height: AgroEspacio.s),
                 Wrap(spacing: AgroEspacio.s, runSpacing: AgroEspacio.s, children: [
                   if (i.vendidos > 0)
                     Etiqueta('${formatearEntero(i.vendidos)} vendidos'
                         '${i.kgVendidos > 0 ? ' · ${formatearNumero(i.kgVendidos, decimales: 0)} kg' : ''}'),
                   if (i.descartes > 0) Etiqueta('${formatearEntero(i.descartes)} descartados'),
+                  if (i.separados > 0)
+                    Etiqueta('${formatearEntero(i.separados)} a otro lote', icono: Icons.call_split_rounded),
                   if (i.huevosTotal > 0) Etiqueta('${formatearEntero(i.huevosTotal)} huevos', icono: Icons.egg_outlined),
                   if (i.huevosVendidos > 0) Etiqueta('${formatearEntero(i.huevosVendidos)} huevos vendidos'),
                   if (i.huevosEnExistencia > 0) Etiqueta('${formatearEntero(i.huevosEnExistencia)} sin vender'),

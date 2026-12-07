@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.tuempresa.agro.produccion.LoteDtos.DivisionLoteRequest;
 import com.tuempresa.agro.produccion.LoteDtos.EventoLoteRequest;
 import com.tuempresa.agro.produccion.LoteDtos.LoteDetalle;
 import com.tuempresa.agro.produccion.LoteDtos.LoteRequest;
@@ -52,5 +53,12 @@ public class LoteController {
     @ResponseStatus(HttpStatus.CREATED)
     public LoteDetalle registrarEvento(@PathVariable UUID loteId, @Valid @RequestBody EventoLoteRequest req) {
         return lotes.registrarEvento(loteId, req);
+    }
+
+    /** Parte del lote pasa a un lote nuevo (en esta finca o en otra propia). Devuelve el lote nuevo. */
+    @PostMapping("/lotes/{loteId}/division")
+    @ResponseStatus(HttpStatus.CREATED)
+    public LoteDetalle partir(@PathVariable UUID loteId, @Valid @RequestBody DivisionLoteRequest req) {
+        return lotes.partir(loteId, req);
     }
 }

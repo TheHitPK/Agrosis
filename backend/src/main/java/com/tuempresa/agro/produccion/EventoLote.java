@@ -40,11 +40,13 @@ public class EventoLote {
         VENTA_HUEVOS,
         VACUNACION, TRATAMIENTO, OBSERVACION, ANULACION,
         /** El lote entero pasa a otra finca propia (datos.destinoId); no saca animales. */
-        TRASLADO;
+        TRASLADO,
+        /** Parte de los animales pasa a un lote nuevo (datos.loteNuevoId), en esta finca o en otra. */
+        DIVISION;
 
         /** Animales que salen del lote. */
         public boolean esSalida() {
-            return this == MORTALIDAD || this == DESCARTE || this == VENTA;
+            return this == MORTALIDAD || this == DESCARTE || this == VENTA || this == DIVISION;
         }
 
         public boolean aplicaProducto() {

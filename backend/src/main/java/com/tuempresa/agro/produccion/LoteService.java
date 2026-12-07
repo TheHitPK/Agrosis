@@ -30,6 +30,7 @@ import com.tuempresa.agro.finanzas.CategoriaGasto;
 import com.tuempresa.agro.finanzas.Destino;
 import com.tuempresa.agro.finanzas.ImputacionGastos;
 import com.tuempresa.agro.produccion.EventoLote.Tipo;
+import com.tuempresa.agro.produccion.LoteDtos.DivisionLoteRequest;
 import com.tuempresa.agro.produccion.LoteDtos.EconomiaLote;
 import com.tuempresa.agro.produccion.LoteDtos.RubroLote;
 import com.tuempresa.agro.produccion.LoteDtos.EventoLoteDto;
@@ -57,6 +58,9 @@ public class LoteService {
     private static final Set<String> DATOS_APLICACION = Set.of(
             "productoId", "producto", "dosis", "unidad", "via", "proximaDosis", "aplicadoPor", "motivo",
             ProyeccionLote.DATO_RETIRO_CARNE, ProyeccionLote.DATO_RETIRO_HUEVO, "costoUsd");
+
+    static final String DATO_LOTE_NUEVO = "loteNuevoId";
+    static final String DATO_LOTE_ORIGEN = "origenLoteId";
 
     private static final Map<Tipo, Set<String>> DATOS_PERMITIDOS = Map.ofEntries(
             Map.entry(Tipo.MORTALIDAD, Set.of("causa")),
@@ -186,6 +190,9 @@ public class LoteService {
         if (tipo == Tipo.INGRESO) {
             throw invalido("El ingreso se registra al crear el lote");
         }
+        if (tipo == Tipo.DIVISION) {
+            throw invalido("La división se registra con «Partir el lote»");
+        }
         Instant fecha = r.fecha() != null ? r.fecha() : Instant.now();
         validarNoFutura(fecha);
         if (fecha.isBefore(l.getFechaIngreso())) {
@@ -217,7 +224,154 @@ public class LoteService {
                     + "los recogidos durante el retiro (hasta el " + estado.retiroHuevoHasta() + ") se descartan");
         }
         em.persist(nuevo);
+        if (tipo == Tipo.ANULACION) {
+            anularLoteNuevoSiEsDivision(l, datos, u, fecha);
+        }
         return armarDetalle(l);
+    }
+
+    // ------------------------------------------------------------------ división
+
+    /**
+     * Parte del lote pasa a un lote nuevo, en esta finca o en otra propia (así se
+     * traslada una parte). El lote de origen registra una DIVISION (salida) y el
+     * nuevo nace con su INGRESO: misma especie, raza y propósito, la edad y el
+     * peso promedio de ese día, y el retiro sanitario que estuviera vigente.
+     */
+    @Transactional
+    public LoteDetalle partir(UUID loteId, DivisionLoteRequest r) {
+        Lote l = buscar(loteId);
+        UsuarioActual u = acceso.verificarEscritura(l.getEstablecimientoId());
+        var previo = lotes.findByIdAndClienteId(r.id(), u.clienteId());
+        if (previo.isPresent()) {
+            boolean deEste = eventos.findFirstByClienteIdAndId(u.clienteId(), idDivision(r.id()))
+                    .filter(e -> e.getLoteId().equals(l.getId())).isPresent();
+            if (!deEste) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Ese id de lote ya existe");
+            }
+            return armarDetalle(previo.get()); // reintento sin señal
+        }
+
+        if (l.getEstado() != Lote.Estado.ACTIVO) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "El lote está cerrado: no tiene animales que separar");
+        }
+        Instant fecha = r.fecha() != null ? r.fecha() : Instant.now();
+        validarNoFutura(fecha);
+        if (fecha.isBefore(l.getFechaIngreso())) {
+            throw invalido("La fecha es anterior al ingreso del lote");
+        }
+        List<EventoLote> historial =
+                eventos.findByClienteIdAndLoteIdOrderByFechaDescRegistradoEnDesc(l.getClienteId(), l.getId());
+        Instant ultimoTraslado = ProyeccionLote.calcular(historial).ultimoTraslado();
+        if (ultimoTraslado != null && !fecha.isAfter(ultimoTraslado)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "El lote se trasladó el "
+                    + ultimoTraslado.atZone(AnimalService.ZONA).toLocalDate() + ": la división tiene que ser posterior");
+        }
+        if (r.cantidad() >= l.getCantidadActual()) {
+            throw invalido("Quedarían 0 animales en el lote" + (r.destinoId() != null
+                    ? ": para llevar el lote entero a otra finca usa el traslado" : ""));
+        }
+        UUID origen = l.getEstablecimientoId();
+        UUID destino = r.destinoId() == null ? origen : r.destinoId();
+        boolean otraFinca = !destino.equals(origen);
+        if (otraFinca) {
+            acceso.verificarEscritura(destino);
+        } else if (r.guiaId() != null) {
+            throw invalido("La guía de movilización es para llevarlos a otra finca");
+        }
+        String codigo = r.codigo().trim();
+        if (lotes.existeCodigo(destino, codigo)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Ya existe el lote " + codigo
+                    + (otraFinca ? " en la finca de destino" : " en esta finca"));
+        }
+
+        LocalDate dia = fecha.atZone(AnimalService.ZONA).toLocalDate();
+        Map<String, Object> salida = new HashMap<>();
+        salida.put(DATO_LOTE_NUEVO, r.id().toString());
+        salida.put("codigoNuevo", codigo);
+        if (otraFinca) {
+            salida.put(ProyeccionLote.DATO_DESTINO, destino.toString());
+            salida.put(ProyeccionLote.DATO_ORIGEN, origen.toString());
+            salida.put("fincaDestino", em.find(Establecimiento.class, destino).getNombre());
+            if (r.guiaId() != null) {
+                salida.put(GuiasDeVenta.DATO_GUIA, r.guiaId().toString());
+                salida.put(GuiasDeVenta.DATO_NUMERO, guias.validarTrasladoLote(l.getClienteId(), origen,
+                        r.guiaId().toString(), l.getId(), r.cantidad(), dia));
+            }
+        }
+        BigDecimal peso = ProyeccionLote.pesoAl(historial, fecha);
+        EventoLote division = new EventoLote(idDivision(r.id()), fecha, l, Tipo.DIVISION, r.cantidad(),
+                peso == null ? null : peso.multiply(BigDecimal.valueOf(r.cantidad())), salida, r.observacion(), u.id());
+        recalcular(l, List.of(division)); // valida que alcancen los animales en esa fecha
+        em.persist(division);
+
+        // El retiro sanitario vigente ese día sigue a los animales.
+        ProyeccionLote.Estado alDia = ProyeccionLote.calcular(
+                historial.stream().filter(e -> !e.getFecha().isAfter(fecha)).toList());
+        Map<String, Object> entrada = new HashMap<>();
+        entrada.put(DATO_LOTE_ORIGEN, l.getId().toString());
+        entrada.put("origenCodigo", l.getCodigo());
+        if (otraFinca) {
+            entrada.put("fincaOrigen", em.find(Establecimiento.class, origen).getNombre());
+        }
+        if (alDia.retiroCarneHasta() != null && !alDia.retiroCarneHasta().isBefore(dia)) {
+            entrada.put(ProyeccionLote.DATO_RETIRO_CARNE, alDia.retiroCarneHasta().toString());
+        }
+        if (alDia.retiroHuevoHasta() != null && !alDia.retiroHuevoHasta().isBefore(dia)) {
+            entrada.put(ProyeccionLote.DATO_RETIRO_HUEVO, alDia.retiroHuevoHasta().toString());
+        }
+        String ubicacion = r.ubicacion() == null || r.ubicacion().isBlank() ? null : r.ubicacion().trim();
+        int edad = l.getEdadIngresoDias()
+                + (int) ChronoUnit.DAYS.between(l.getFechaIngreso().atZone(AnimalService.ZONA).toLocalDate(), dia);
+        Lote nuevo = new Lote(r.id(), l.getClienteId(), destino, l.getEspecieId(), l.getRazaId(), codigo,
+                l.getProposito(), ubicacion, fecha, Math.min(edad, 3650));
+        em.persist(nuevo);
+        em.persist(new EventoLote(null, fecha, nuevo, Tipo.INGRESO, r.cantidad(), peso, entrada,
+                "Separado del lote " + l.getCodigo(), u.id()));
+        em.flush();
+        recalcular(nuevo, List.of());
+        return armarDetalle(nuevo);
+    }
+
+    /** Id del evento DIVISION a partir del id del lote nuevo: reenviar no duplica. */
+    private static UUID idDivision(UUID loteNuevoId) {
+        return UUID.nameUUIDFromBytes((loteNuevoId + ":division").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Anular una división solo se puede si el lote nuevo no tiene más registros
+     * que su ingreso: los animales vuelven y el lote nuevo queda cerrado en cero.
+     */
+    private Lote loteNuevoDeDivision(Lote l, EventoLote division) {
+        UUID nuevoId = uuid(division.dato(DATO_LOTE_NUEVO));
+        Lote nuevo = lotes.findByIdAndClienteId(nuevoId, l.getClienteId())
+                .orElseThrow(() -> invalido("No se encontró el lote que salió de la división"));
+        acceso.verificarEscritura(nuevo.getEstablecimientoId());
+        long otros = eventos.findByClienteIdAndLoteIdOrderByFechaDescRegistradoEnDesc(l.getClienteId(), nuevoId)
+                .stream().filter(e -> e.getTipo() != Tipo.INGRESO).count();
+        if (otros > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "El lote " + nuevo.getCodigo()
+                    + " ya tiene registros: anúlalos primero o registra allí lo que corresponda");
+        }
+        return nuevo;
+    }
+
+    private void anularLoteNuevoSiEsDivision(Lote l, Map<String, Object> datos, UsuarioActual u, Instant fecha) {
+        EventoLote original = eventos.findFirstByClienteIdAndId(l.getClienteId(),
+                uuid(datos.get(ProyeccionLote.DATO_EVENTO_ANULADO).toString())).orElseThrow();
+        if (original.getTipo() != Tipo.DIVISION) {
+            return;
+        }
+        Lote nuevo = loteNuevoDeDivision(l, original);
+        EventoLote ingreso = eventos.findByClienteIdAndLoteIdOrderByFechaDescRegistradoEnDesc(l.getClienteId(),
+                nuevo.getId()).getFirst();
+        Instant cuando = fecha.isBefore(ingreso.getFecha()) ? ingreso.getFecha() : fecha;
+        em.persist(new EventoLote(null, cuando, nuevo, Tipo.ANULACION, null, null,
+                Map.of(ProyeccionLote.DATO_EVENTO_ANULADO, ingreso.getId().toString(),
+                        "motivo", "Se anuló la división del lote " + l.getCodigo()),
+                null, u.id()));
+        em.flush();
+        recalcular(nuevo, List.of());
     }
 
     private void validarPorTipo(Lote l, Tipo tipo, EventoLoteRequest r, Map<String, Object> datos, Instant fecha) {
@@ -291,6 +445,9 @@ public class LoteService {
                 }
                 if (original.getTipo() == Tipo.TRASLADO) {
                     validarAnulacionTraslado(l, original);
+                }
+                if (original.getTipo() == Tipo.DIVISION) {
+                    loteNuevoDeDivision(l, original);
                 }
             }
             default -> {
@@ -582,7 +739,11 @@ public class LoteService {
         }
 
         BigDecimal costo = compra.add(gastos).add(sanidad);
-        if (compra.signum() == 0) {
+        String origen = vigentes.stream().filter(x -> x.getTipo() == Tipo.INGRESO)
+                .map(x -> x.dato("origenCodigo")).filter(java.util.Objects::nonNull).findFirst().orElse(null);
+        if (origen != null) {
+            avisos.add("Viene de la división del lote " + origen + ": lo gastado antes sigue en ese lote");
+        } else if (compra.signum() == 0) {
             avisos.add("Falta la compra del lote: imputa al lote la factura de los animales (Compra de animales)");
         }
         if (medicamentos.signum() > 0) {
@@ -619,7 +780,22 @@ public class LoteService {
             }
         }
 
-        BigDecimal kgProducidos = e.kgVendidos().add(kgEnPie == null ? BigDecimal.ZERO : kgEnPie);
+        // Los separados a otro lote salieron como "vendidos" a ese lote, al precio del kilo de este.
+        if (e.separados() > 0) {
+            if (precioKg != null && e.kgSeparados().signum() > 0) {
+                if (valorEnPie != null) {
+                    valorEnPie = valorEnPie.add(e.kgSeparados().multiply(precioKg).setScale(2, RoundingMode.HALF_UP));
+                }
+            } else {
+                avisos.add("No se valoran los " + e.separados() + " animales que pasaron a otro lote (falta "
+                        + (e.kgSeparados().signum() == 0 ? "una pesada" : "una venta con precio y kg") + ")");
+                if (!postura) { // en postura cuentan 0, como las aves que quedan
+                    valorEnPie = null;
+                }
+            }
+        }
+
+        BigDecimal kgProducidos = e.kgVendidos().add(e.kgSeparados()).add(kgEnPie == null ? BigDecimal.ZERO : kgEnPie);
         BigDecimal costoKg = kgProducidos.signum() > 0 && costo.signum() > 0
                 ? costo.divide(kgProducidos, 2, RoundingMode.HALF_UP) : null;
         BigDecimal porAnimal = e.inicial() > 0
@@ -651,6 +827,7 @@ public class LoteService {
                 && e.alimentoKg().signum() > 0) {
             BigDecimal producido = e.pesoPromedioKg().multiply(BigDecimal.valueOf(e.actual()))
                     .add(e.kgVendidos())
+                    .add(e.kgSeparados())
                     .subtract(e.pesoIngresoKg().multiply(BigDecimal.valueOf(e.inicial())));
             if (producido.signum() > 0) {
                 conversion = e.alimentoKg().divide(producido, 2, RoundingMode.HALF_UP);
@@ -701,6 +878,6 @@ public class LoteService {
         return new Indicadores(mortalidadPct(l), conversion, gdp, postura, e.huevos(),
                 l.getProposito() == Lote.Proposito.POSTURA ? huevos7 : null, e.alimentoKg(), consumo,
                 e.descartes(), e.vendidos(), e.kgVendidos(), e.huevosVendidos(), e.huevosEnExistencia(),
-                e.huevosEnRetiro());
+                e.huevosEnRetiro(), e.separados());
     }
 }

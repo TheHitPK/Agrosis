@@ -50,7 +50,8 @@ public final class ProyeccionLote {
                          Instant cerradoEn, long huevosVendidos, long huevosEnExistencia,
                          UUID establecimientoId, boolean trasladado, String ubicacion, Instant ultimoTraslado,
                          LocalDate retiroHuevoHasta, long huevosEnRetiro, Set<UUID> ventasEnRetiro,
-                         Set<UUID> ventasSinAptos, Set<UUID> ventasEnRetiroCarne) {
+                         Set<UUID> ventasSinAptos, Set<UUID> ventasEnRetiroCarne,
+                         int separados, BigDecimal kgSeparados) {
     }
 
     /** Una salida dejaría el lote con animales negativos en esa fecha. */
@@ -88,6 +89,8 @@ public final class ProyeccionLote {
         UUID finca = null;
         String ubicacion = null;
         Instant ultimoTraslado = null;
+        int separados = 0;
+        BigDecimal kgSeparados = BigDecimal.ZERO;
 
         for (EventoLote e : vigentes) {
             int c = e.getCantidad() == null ? 0 : e.getCantidad();
@@ -100,6 +103,18 @@ public final class ProyeccionLote {
                         pesoIngreso = e.getKg();
                         peso = e.getKg();
                         fechaPeso = e.getFecha();
+                    }
+                    // Lote nacido de una división: hereda el retiro vigente del lote de origen.
+                    retiro = masTarde(retiro, e.dato(DATO_RETIRO_CARNE));
+                    retiroHuevo = masTarde(retiroHuevo, e.dato(DATO_RETIRO_HUEVO));
+                }
+                case DIVISION -> {
+                    separados += c;
+                    // kg = peso total que se fue (cantidad × peso promedio de ese momento).
+                    if (e.getKg() != null) {
+                        kgSeparados = kgSeparados.add(e.getKg());
+                    } else if (peso != null) {
+                        kgSeparados = kgSeparados.add(peso.multiply(BigDecimal.valueOf(c)));
                     }
                 }
                 case MORTALIDAD -> muertes += c;
@@ -175,12 +190,30 @@ public final class ProyeccionLote {
                 cerradoEn = actual == 0 ? e.getFecha() : null;
             }
         }
+        // Lote nuevo de una división anulada: su ingreso quedó anulado y el lote, cerrado y en cero.
+        if (cerradoEn == null) {
+            cerradoEn = historial.stream()
+                    .filter(e -> e.getTipo() == EventoLote.Tipo.INGRESO && anulados.contains(e.getId().toString()))
+                    .map(EventoLote::getFecha).findFirst().orElse(null);
+        }
         return new Estado(inicial, actual, muertes, descartes, vendidos,
                 peso == null ? null : peso.setScale(3, RoundingMode.HALF_UP), fechaPeso,
                 alimento.setScale(2, RoundingMode.HALF_UP), huevos, retiro,
                 kgVendidos.setScale(3, RoundingMode.HALF_UP), pesoIngreso, cerradoEn, huevosVendidos, aptos,
                 finca, ultimoTraslado != null, ubicacion, ultimoTraslado, retiroHuevo, enRetiro, ventasEnRetiro,
-                ventasSinAptos, ventasEnRetiroCarne);
+                ventasSinAptos, ventasEnRetiroCarne, separados, kgSeparados.setScale(3, RoundingMode.HALF_UP));
+    }
+
+    /** Peso promedio conocido a esa fecha (para el INGRESO del lote nuevo de una división). */
+    public static BigDecimal pesoAl(List<EventoLote> historial, Instant fecha) {
+        Set<String> anulados = anulados(historial);
+        return historial.stream()
+                .filter(e -> e.getTipo() != EventoLote.Tipo.ANULACION && !anulados.contains(e.getId().toString()))
+                .filter(e -> (e.getTipo() == EventoLote.Tipo.PESADA || e.getTipo() == EventoLote.Tipo.INGRESO)
+                        && e.getKg() != null && !e.getFecha().isAfter(fecha))
+                .max(Comparator.comparing(EventoLote::getFecha).thenComparing(EventoLote::getRegistradoEn))
+                .map(EventoLote::getKg)
+                .orElse(null);
     }
 
     private static LocalDate masTarde(LocalDate actual, String hasta) {

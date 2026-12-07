@@ -133,7 +133,7 @@ public class GuiasDeVenta {
         if (loteId != null) {
             int vendidos = jdbc.sql("""
                             SELECT coalesce(sum(e.cantidad), 0) FROM evento_lote e
-                            WHERE e.cliente_id = :cliente AND e.lote_id = :lote AND e.tipo IN ('VENTA', 'TRASLADO')
+                            WHERE e.cliente_id = :cliente AND e.lote_id = :lote AND e.tipo IN ('VENTA', 'TRASLADO', 'DIVISION')
                               AND e.datos ->> 'guiaId' = :guia
                               AND NOT EXISTS (
                                   SELECT 1 FROM evento_lote an
