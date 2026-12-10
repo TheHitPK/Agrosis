@@ -198,6 +198,7 @@ class _NuevoLoteSheetState extends State<NuevoLoteSheet> {
   final _cantidad = TextEditingController();
   final _edad = TextEditingController();
   final _peso = TextEditingController();
+  final _machos = TextEditingController();
   final String _id = uuidV4();
 
   List<({int id, String nombre})>? _especies;
@@ -215,7 +216,7 @@ class _NuevoLoteSheetState extends State<NuevoLoteSheet> {
 
   @override
   void dispose() {
-    for (final c in [_codigo, _ubicacion, _cantidad, _edad, _peso]) {
+    for (final c in [_codigo, _ubicacion, _cantidad, _edad, _peso, _machos]) {
       c.dispose();
     }
     super.dispose();
@@ -261,6 +262,7 @@ class _NuevoLoteSheetState extends State<NuevoLoteSheet> {
           'edadIngresoDias': ?leerNumero(_edad.text)?.round(),
           'cantidad': cantidad,
           'pesoPromedioKg': ?leerNumero(_peso.text),
+          if (_proposito!.conGallos) 'machos': ?leerNumero(_machos.text)?.round(),
         },
         descripcion: 'Nuevo lote · ${_codigo.text.trim()} · ${formatearEntero(cantidad)} ${nombreAnimales(_especie!)}',
       );
@@ -313,14 +315,28 @@ class _NuevoLoteSheetState extends State<NuevoLoteSheet> {
                 ),
               if (_especie != null) ...[
                 sep,
-                SegmentedButton<PropositoLote>(
-                  segments: [
-                    for (final p in PropositoLote.para(_especie!)) ButtonSegment(value: p, label: Text(p.etiqueta)),
+                Wrap(
+                  spacing: AgroEspacio.s,
+                  runSpacing: AgroEspacio.s,
+                  children: [
+                    for (final p in PropositoLote.para(_especie!))
+                      ChoiceChip(
+                        label: Text(p.etiqueta),
+                        selected: _proposito == p,
+                        showCheckmark: false,
+                        onSelected: (_) => setState(() => _proposito = p),
+                      ),
                   ],
-                  selected: {_proposito!},
-                  onSelectionChanged: (s) => setState(() => _proposito = s.first),
-                  showSelectedIcon: false,
                 ),
+                if (_proposito!.conGallos) ...[
+                  const SizedBox(height: AgroEspacio.xs),
+                  Text(
+                    _proposito == PropositoLote.patio
+                        ? 'Gallinas criollas con su gallo: huevos, crías con la clueca y venta'
+                        : 'Gallos y gallinas que dan huevo fértil para incubar',
+                    style: t.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+                  ),
+                ],
               ],
               sep,
               Row(
@@ -376,6 +392,25 @@ class _NuevoLoteSheetState extends State<NuevoLoteSheet> {
                   ),
                 ],
               ),
+              if (_proposito?.conGallos ?? false) ...[
+                sep,
+                TextFormField(
+                  controller: _machos,
+                  decoration: const InputDecoration(
+                    labelText: 'De ellos, gallos',
+                    helperText: 'Lo usual: 1 gallo por cada 8 a 12 gallinas',
+                  ),
+                  keyboardType: TextInputType.number,
+                  validator: (v) {
+                    if (v == null || v.trim().isEmpty) return null;
+                    final n = leerNumero(v);
+                    final total = leerNumero(_cantidad.text) ?? 0;
+                    return (n == null || n < 0 || n != n.roundToDouble() || n > total)
+                        ? 'No pueden ser más que la cantidad'
+                        : null;
+                  },
+                ),
+              ],
               sep,
               TextFormField(
                 controller: _peso,

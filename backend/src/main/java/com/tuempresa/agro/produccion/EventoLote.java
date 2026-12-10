@@ -44,7 +44,11 @@ public class EventoLote {
         /** Parte de los animales pasa a un lote nuevo (datos.loteNuevoId), en esta finca o en otra. */
         DIVISION,
         /** Entran animales a un lote abierto (p. ej. la camada destetada de una cerda: datos.madreId). */
-        INCORPORACION;
+        INCORPORACION,
+        /** Huevos puestos a incubar (cantidad); datos.metodo INCUBADORA o CLUECA. */
+        INCUBACION,
+        /** Nacimiento de una incubación (datos.incubacionId): cantidad = nacidos, que entran a un lote. */
+        ECLOSION;
 
         /** Animales que salen del lote. */
         public boolean esSalida() {

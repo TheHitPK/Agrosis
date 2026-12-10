@@ -26,6 +26,24 @@ public class Especie {
         };
     }
 
+    public static final short GALLINA_PONEDORA = 5;
+    public static final short POLLO_ENGORDE = 6;
+    public static final short PATO_ENGORDE = 7;
+    public static final short PATO_PONEDOR = 8;
+
+    public static boolean esAve(short especieId) {
+        return especieId >= GALLINA_PONEDORA && especieId <= PATO_PONEDOR;
+    }
+
+    /** Días de incubación de referencia: gallina 21, pato 28 (null = no es ave). */
+    public static Integer diasIncubacion(short especieId) {
+        return switch (especieId) {
+            case GALLINA_PONEDORA, POLLO_ENGORDE -> 21;
+            case PATO_ENGORDE, PATO_PONEDOR -> 28;
+            default -> null;
+        };
+    }
+
     @Id
     private Short id;
 

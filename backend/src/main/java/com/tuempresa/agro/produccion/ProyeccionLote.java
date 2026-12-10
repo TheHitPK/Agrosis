@@ -51,7 +51,32 @@ public final class ProyeccionLote {
                          UUID establecimientoId, boolean trasladado, String ubicacion, Instant ultimoTraslado,
                          LocalDate retiroHuevoHasta, long huevosEnRetiro, Set<UUID> ventasEnRetiro,
                          Set<UUID> ventasSinAptos, Set<UUID> ventasEnRetiroCarne,
-                         int separados, BigDecimal kgSeparados) {
+                         int separados, BigDecimal kgSeparados,
+                         int machos, long huevosIncubables, List<Incubacion> incubaciones) {
+    }
+
+    public static final String DATO_MACHOS = "machos";
+    public static final String DATO_INCUBABLES = "incubables";
+    public static final String DATO_INCUBACION = "incubacionId";
+    public static final String DATO_METODO = "metodo";
+    public static final String DATO_COMPRADOS = "comprados";
+    public static final String DATO_INFERTILES = "infertiles";
+
+    /**
+     * Huevos puestos a incubar y, si ya nacieron, el resultado.
+     *
+     * @param comprados huevos fértiles comprados: no salen de los apartados del lote
+     * @param loteId    lote al que entraron los nacidos (null si todavía no nacen o no nació ninguno)
+     */
+    public record Incubacion(UUID id, Instant fecha, String metodo, int huevos, boolean comprados,
+                             UUID eclosionId, Instant fechaEclosion, Integer nacidos, Integer infertiles,
+                             String loteId, String loteCodigo, boolean vendidos) {
+        public Incubacion conEclosion(EventoLote e) {
+            Integer inf = e.dato(DATO_INFERTILES) == null ? null : (int) Double.parseDouble(e.dato(DATO_INFERTILES));
+            return new Incubacion(id, fecha, metodo, huevos, comprados, e.getId(), e.getFecha(),
+                    e.getCantidad() == null ? 0 : e.getCantidad(), inf, e.dato("loteId"), e.dato("loteCodigo"),
+                    e.dato("precioUsd") != null);
+        }
     }
 
     /** Una salida dejaría el lote con animales negativos en esa fecha. */
@@ -96,6 +121,9 @@ public final class ProyeccionLote {
         Instant ultimoTraslado = null;
         int separados = 0;
         BigDecimal kgSeparados = BigDecimal.ZERO;
+        int machos = 0;
+        long incubables = 0;
+        java.util.Map<UUID, Incubacion> incubaciones = new java.util.LinkedHashMap<>();
 
         for (EventoLote e : vigentes) {
             int c = e.getCantidad() == null ? 0 : e.getCantidad();
@@ -103,6 +131,7 @@ public final class ProyeccionLote {
                 case INGRESO -> {
                     inicial += c;
                     actual += c;
+                    machos += entero(e, DATO_MACHOS);
                     finca = e.getEstablecimientoId();
                     if (e.getKg() != null) {
                         pesoIngreso = e.getKg();
@@ -122,6 +151,7 @@ public final class ProyeccionLote {
                     }
                     inicial += c;
                     actual += c;
+                    machos += entero(e, DATO_MACHOS);
                     cerradoEn = null;
                 }
                 case DIVISION -> {
@@ -156,6 +186,10 @@ public final class ProyeccionLote {
                     huevos += c;
                     String rotos = e.dato("rotos");
                     long sanos = c - (rotos == null ? 0 : (long) Double.parseDouble(rotos));
+                    // Los apartados para incubar no son huevo de mesa.
+                    int inc = entero(e, DATO_INCUBABLES);
+                    incubables += inc;
+                    sanos -= inc;
                     existencia += sanos;
                     LocalDate dia = e.getFecha().atZone(AnimalService.ZONA).toLocalDate();
                     if (retiroHuevo != null && !dia.isAfter(retiroHuevo)) {
@@ -188,6 +222,25 @@ public final class ProyeccionLote {
                     retiro = masTarde(retiro, e.dato(DATO_RETIRO_CARNE));
                     retiroHuevo = masTarde(retiroHuevo, e.dato(DATO_RETIRO_HUEVO));
                 }
+                case INCUBACION -> {
+                    boolean comprados = Boolean.parseBoolean(e.dato(DATO_COMPRADOS));
+                    if (!comprados) {
+                        incubables -= c;
+                        if (incubables < 0) {
+                            throw new SaldoNegativo("El " + e.getFecha().atZone(AnimalService.ZONA).toLocalDate()
+                                    + " se ponen a incubar más huevos de los apartados (faltan " + (-incubables) + ")");
+                        }
+                    }
+                    incubaciones.put(e.getId(), new Incubacion(e.getId(), e.getFecha(), e.dato(DATO_METODO), c,
+                            comprados, null, null, null, null, null, null, false));
+                }
+                case ECLOSION -> {
+                    String inc = e.dato(DATO_INCUBACION);
+                    Incubacion i = inc == null ? null : incubaciones.get(UUID.fromString(inc));
+                    if (i != null) {
+                        incubaciones.put(i.id(), i.conEclosion(e));
+                    }
+                }
                 case TRASLADO -> {
                     finca = UUID.fromString(e.dato(DATO_DESTINO));
                     ubicacion = e.dato(DATO_UBICACION);
@@ -198,6 +251,11 @@ public final class ProyeccionLote {
                 }
             }
             if (e.getTipo().esSalida()) {
+                machos -= entero(e, DATO_MACHOS);
+                if (machos < 0) {
+                    throw new SaldoNegativo("El " + e.getFecha().atZone(AnimalService.ZONA).toLocalDate()
+                            + " salen más gallos de los que hay en el lote");
+                }
                 actual -= c;
                 if (actual < 0) {
                     throw new SaldoNegativo("El " + e.getFecha().atZone(AnimalService.ZONA).toLocalDate()
@@ -217,7 +275,8 @@ public final class ProyeccionLote {
                 alimento.setScale(2, RoundingMode.HALF_UP), huevos, retiro,
                 kgVendidos.setScale(3, RoundingMode.HALF_UP), pesoIngreso, cerradoEn, huevosVendidos, aptos,
                 finca, ultimoTraslado != null, ubicacion, ultimoTraslado, retiroHuevo, enRetiro, ventasEnRetiro,
-                ventasSinAptos, ventasEnRetiroCarne, separados, kgSeparados.setScale(3, RoundingMode.HALF_UP));
+                ventasSinAptos, ventasEnRetiroCarne, separados, kgSeparados.setScale(3, RoundingMode.HALF_UP),
+                machos, incubables, List.copyOf(incubaciones.values()));
     }
 
     /** Peso promedio conocido a esa fecha (para el INGRESO del lote nuevo de una división). */
@@ -236,6 +295,11 @@ public final class ProyeccionLote {
         }
         return pesoA.multiply(BigDecimal.valueOf(cantidadA)).add(pesoB.multiply(BigDecimal.valueOf(cantidadB)))
                 .divide(BigDecimal.valueOf((long) cantidadA + cantidadB), 3, RoundingMode.HALF_UP);
+    }
+
+    private static int entero(EventoLote e, String clave) {
+        String v = e.dato(clave);
+        return v == null ? 0 : (int) Double.parseDouble(v);
     }
 
     private static LocalDate masTarde(LocalDate actual, String hasta) {

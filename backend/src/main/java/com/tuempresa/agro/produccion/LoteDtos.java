@@ -34,7 +34,9 @@ public final class LoteDtos {
             @NotNull @Positive @Max(1_000_000) Integer cantidad,
             /** Peso promedio por animal al ingresar. */
             @Positive @DecimalMax("400") BigDecimal pesoPromedioKg,
-            @Size(max = 2000) String observacion) {
+            @Size(max = 2000) String observacion,
+            /** Gallos (o patos machos) entre los que entran: solo reproductoras y patio. */
+            @PositiveOrZero @Max(1_000_000) Integer machos) {
     }
 
     public record EventoLoteRequest(
@@ -62,7 +64,9 @@ public final class LoteDtos {
             UUID destinoId,
             @Size(max = 80) String ubicacion,
             UUID guiaId,
-            @Size(max = 2000) String observacion) {
+            @Size(max = 2000) String observacion,
+            /** Gallos entre los separados (reproductoras y patio). */
+            @PositiveOrZero Integer machos) {
     }
 
     public record LoteResumen(
@@ -117,7 +121,39 @@ public final class LoteDtos {
             /** Recogidos durante un retiro de huevo: se descartan. */
             long huevosEnRetiro,
             /** Animales que pasaron a otro lote al partirlo. */
-            int separados) {
+            int separados,
+            /** Gallos y hembras (null si el lote no es de reproductoras ni de patio). */
+            Integer machos,
+            Integer hembras,
+            /** Huevos apartados para incubar que todavía no se pusieron. */
+            long huevosIncubables,
+            /** Nacidos ÷ huevos puestos de las incubaciones que ya nacieron; null si no hay. */
+            BigDecimal nacimientoPct) {
+    }
+
+    /**
+     * Una puesta a incubar.
+     *
+     * @param eclosionProbable fecha + 21 días (gallina) o 28 (pato)
+     * @param nacimientoPct    nacidos ÷ huevos puestos
+     * @param fertilidadPct    (puestos − infértiles) ÷ puestos, si se contaron los infértiles
+     */
+    public record IncubacionDto(
+            UUID id,
+            Instant fecha,
+            String metodo,
+            int huevos,
+            boolean comprados,
+            LocalDate eclosionProbable,
+            UUID eclosionId,
+            Instant fechaEclosion,
+            Integer nacidos,
+            Integer infertiles,
+            BigDecimal nacimientoPct,
+            BigDecimal fertilidadPct,
+            String loteId,
+            String loteCodigo,
+            boolean vendidos) {
     }
 
     public record EventoLoteDto(
@@ -137,6 +173,8 @@ public final class LoteDtos {
             int edadIngresoDias,
             Indicadores indicadores,
             List<EventoLoteDto> eventos,
+            /** Puestas a incubar, la más reciente primero (vacía si no es de aves). */
+            List<IncubacionDto> incubaciones,
             /** Lo imputado al lote en finanzas; null si quien pide no gestiona. */
             com.tuempresa.agro.finanzas.FinanzasDtos.GastosImputados gastos,
             /** Costo y resultado del lote; null si quien pide no gestiona. */

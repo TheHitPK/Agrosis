@@ -21,7 +21,23 @@ import jakarta.persistence.Table;
 @Table(name = "lote")
 public class Lote {
 
-    public enum Proposito { ENGORDE, LEVANTE, POSTURA }
+    public enum Proposito {
+        ENGORDE, LEVANTE, POSTURA,
+        /** Gallos y gallinas (o patos) que dan huevo fértil para incubar. */
+        REPRODUCTORAS,
+        /** Criollas de patio: doble propósito (huevos, crías y venta), con gallos. */
+        PATIO;
+
+        /** Recoge huevos. */
+        public boolean ponedor() {
+            return this == POSTURA || this == REPRODUCTORAS || this == PATIO;
+        }
+
+        /** Lleva machos (gallos) y da huevo fértil. */
+        public boolean conGallos() {
+            return this == REPRODUCTORAS || this == PATIO;
+        }
+    }
 
     public enum Estado { ACTIVO, CERRADO }
 
@@ -45,7 +61,7 @@ public class Lote {
     private String codigo;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 10)
+    @Column(nullable = false, length = 15)
     private Proposito proposito;
 
     /** Ubicación actual: proyección (la del alta o la del último traslado). */

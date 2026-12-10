@@ -16,6 +16,7 @@ import '../sanidad/guias.dart';
 import '../sanidad/modelos.dart' show Producto;
 import 'modelos.dart';
 import 'division_lote_page.dart';
+import 'incubacion_sheet.dart';
 import 'traslado_lote_page.dart';
 
 /// Ficha de un lote: existencias, indicadores e historial.
@@ -84,6 +85,21 @@ class _LotePageState extends State<LotePage> {
       constraints: const BoxConstraints(maxWidth: 600),
       builder: (_) => RegistroLoteSheet(
           api: widget.sesion.api, lote: d.lote, huevosEnExistencia: d.indicadores.huevosEnExistencia),
+    );
+    if (r == null || !mounted) return;
+    setState(() {
+      _carga = Future.value(r);
+    });
+  }
+
+  Future<void> _hoja(Widget hoja) async {
+    final r = await showModalBottomSheet<LoteDetalle>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      constraints: const BoxConstraints(maxWidth: 600),
+      builder: (_) => hoja,
     );
     if (r == null || !mounted) return;
     setState(() {
@@ -208,6 +224,13 @@ class _LotePageState extends State<LotePage> {
                   d: d!,
                   pendientes: _offline.deAnimal(widget.loteId),
                   alAnular: puedeEscribir ? (e) => _anular(d, e) : null,
+                  alIncubar: puedeEscribir && d.lote.activo
+                      ? () => _hoja(IncubarSheet(
+                          api: widget.sesion.api, lote: d.lote, apartados: d.indicadores.huevosIncubables))
+                      : null,
+                  alNacer: puedeEscribir
+                      ? (inc) => _hoja(NacimientoSheet(api: widget.sesion.api, lote: d.lote, incubacion: inc))
+                      : null,
                 ),
               ),
           },
@@ -218,11 +241,19 @@ class _LotePageState extends State<LotePage> {
 }
 
 class _Contenido extends StatelessWidget {
-  const _Contenido({required this.d, required this.pendientes, required this.alAnular});
+  const _Contenido({
+    required this.d,
+    required this.pendientes,
+    required this.alAnular,
+    this.alIncubar,
+    this.alNacer,
+  });
 
   final LoteDetalle d;
   final List<Pendiente> pendientes;
   final ValueChanged<EventoLote>? alAnular;
+  final VoidCallback? alIncubar;
+  final ValueChanged<Incubacion>? alNacer;
 
   @override
   Widget build(BuildContext context) {
@@ -230,7 +261,7 @@ class _Contenido extends StatelessWidget {
     final esquema = Theme.of(context).colorScheme;
     final l = d.lote;
     final i = d.indicadores;
-    final postura = l.proposito == PropositoLote.postura;
+    final postura = l.proposito.ponedor;
 
     final tarjetas = <Widget>[
       TarjetaIndicador(
@@ -238,6 +269,15 @@ class _Contenido extends StatelessWidget {
         valor: '${formatearNumero(i.mortalidadPct ?? 0)} %',
         nota: '${formatearEntero(l.muertes)} de ${formatearEntero(l.cantidadInicial)}',
       ),
+      if (i.machos != null)
+        TarjetaIndicador(
+          etiqueta: 'Gallos',
+          valor: formatearEntero(i.machos!),
+          nota: i.machos! > 0
+              ? '${formatearEntero(i.hembras ?? 0)} hembras · 1 por '
+                  '${formatearNumero((i.hembras ?? 0) / i.machos!, decimales: 0)}'
+              : 'Sin gallos no hay huevo fértil',
+        ),
       if (postura) ...[
         TarjetaIndicador(
           etiqueta: 'Postura',
@@ -330,6 +370,10 @@ class _Contenido extends StatelessWidget {
         ),
         const SizedBox(height: AgroEspacio.m),
         FilaTarjetas(tarjetas: tarjetas, anchoMinimo: 720),
+        if (esAve(l.especieId) && (l.proposito.conGallos || d.incubaciones.isNotEmpty)) ...[
+          const SizedBox(height: AgroEspacio.l),
+          _PanelIncubaciones(d: d, alIncubar: alIncubar, alNacer: alNacer),
+        ],
         if (d.economia != null) ...[
           const SizedBox(height: AgroEspacio.l),
           PanelEconomiaLote(e: d.economia!, cerrado: !l.activo),
@@ -383,6 +427,87 @@ class _Contenido extends StatelessWidget {
   }
 }
 
+/// Huevos apartados, puestas a incubar en curso y nacimientos.
+class _PanelIncubaciones extends StatelessWidget {
+  const _PanelIncubaciones({required this.d, this.alIncubar, this.alNacer});
+
+  final LoteDetalle d;
+  final VoidCallback? alIncubar;
+  final ValueChanged<Incubacion>? alNacer;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final esquema = Theme.of(context).colorScheme;
+    final i = d.indicadores;
+    final hoy = DateTime.now();
+    return PanelVidrio(
+      padding: const EdgeInsets.all(AgroEspacio.l - 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Expanded(child: Text('Incubación', style: t.titleMedium)),
+            if (alIncubar != null)
+              TextButton.icon(
+                onPressed: alIncubar,
+                icon: const Icon(Icons.egg_alt_outlined),
+                label: const Text('Poner a incubar'),
+              ),
+          ]),
+          Text(
+            [
+              '${formatearEntero(i.huevosIncubables)} huevos apartados para incubar',
+              if (i.nacimientoPct != null) 'nacimiento ${formatearNumero(i.nacimientoPct!)} %',
+            ].join(' · '),
+            style: t.bodySmall?.copyWith(color: esquema.onSurfaceVariant),
+          ),
+          for (final inc in d.incubaciones.take(8)) ...[
+            const Divider(height: AgroEspacio.l),
+            Row(children: [
+              Icon(inc.enCurso ? Icons.hourglass_top_rounded : Icons.flutter_dash,
+                  color: inc.enCurso ? esquema.primary : esquema.onSurfaceVariant),
+              const SizedBox(width: AgroEspacio.m),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(
+                    '${formatearEntero(inc.huevos)} huevos · ${inc.clueca ? 'clueca' : 'incubadora'}'
+                    '${inc.comprados ? ' · comprados' : ''}',
+                    style: t.bodyMedium,
+                  ),
+                  Text(
+                    inc.enCurso
+                        ? 'Puestos el ${formatearFecha(inc.fecha)} · nacen ~${formatearFecha(inc.eclosionProbable!)}'
+                            '${_faltan(inc.faltan(hoy))}'
+                        : [
+                            '${formatearEntero(inc.nacidos!)} nacidos el ${formatearFecha(inc.fechaEclosion!)}',
+                            if (inc.nacimientoPct != null) '${formatearNumero(inc.nacimientoPct!)} %',
+                            if (inc.fertilidadPct != null) 'fertilidad ${formatearNumero(inc.fertilidadPct!)} %',
+                            if (inc.loteCodigo != null)
+                              inc.vendidos ? 'vendidos' : 'lote ${inc.loteCodigo}',
+                          ].join(' · '),
+                    style: t.bodySmall?.copyWith(color: esquema.onSurfaceVariant),
+                  ),
+                ]),
+              ),
+              if (inc.enCurso && alNacer != null)
+                TextButton(onPressed: () => alNacer!(inc), child: const Text('Nacieron')),
+            ]),
+          ],
+        ],
+      ),
+    );
+  }
+
+  static String _faltan(int? dias) => switch (dias) {
+        null => '',
+        > 1 => ' (faltan $dias días)',
+        1 => ' (mañana)',
+        0 => ' (hoy)',
+        _ => ' (ya debieron nacer)',
+      };
+}
+
 /// Registro sobre un lote. Devuelve el lote recalculado, o null si se canceló o quedó en cola.
 class RegistroLoteSheet extends StatefulWidget {
   const RegistroLoteSheet({super.key, required this.api, required this.lote, this.huevosEnExistencia = 0});
@@ -404,6 +529,7 @@ class _RegistroLoteSheetState extends State<RegistroLoteSheet> {
   final _texto = TextEditingController(); // causa / alimento / comprador / producto / motivo
   final _numero = TextEditingController(); // precio / dosis / rotos
   final _guia = TextEditingController();
+  final _extra = TextEditingController(); // gallos que salen / huevos para incubar
   Guia? _guiaElegida; // la guía SIGMAV que ampara la venta
   final _observacion = TextEditingController();
   final String _id = uuidV4();
@@ -416,7 +542,8 @@ class _RegistroLoteSheetState extends State<RegistroLoteSheet> {
   String? _error;
 
   Lote get _l => widget.lote;
-  bool get _postura => _l.proposito == PropositoLote.postura;
+  bool get _postura => _l.proposito.ponedor;
+  bool get _gallos => _l.proposito.conGallos;
 
   bool _esDeHuevos(TipoEventoLote t) => t == TipoEventoLote.produccionHuevos || t == TipoEventoLote.ventaHuevos;
 
@@ -427,7 +554,7 @@ class _RegistroLoteSheetState extends State<RegistroLoteSheet> {
 
   @override
   void dispose() {
-    for (final c in [_cantidad, _kg, _texto, _numero, _guia, _observacion]) {
+    for (final c in [_cantidad, _kg, _texto, _numero, _guia, _extra, _observacion]) {
       c.dispose();
     }
     super.dispose();
@@ -437,7 +564,7 @@ class _RegistroLoteSheetState extends State<RegistroLoteSheet> {
     setState(() {
       _tipo = t;
       _error = null;
-      for (final c in [_cantidad, _kg, _texto, _numero, _guia]) {
+      for (final c in [_cantidad, _kg, _texto, _numero, _guia, _extra]) {
         c.clear();
       }
       _guiaElegida = null;
@@ -456,15 +583,21 @@ class _RegistroLoteSheetState extends State<RegistroLoteSheet> {
 
   String? get _textoLimpio => _texto.text.trim().isEmpty ? null : _texto.text.trim();
 
+  int? get _extraNumero => leerNumero(_extra.text)?.round();
+
   Map<String, dynamic> _datos() => switch (_tipo) {
-        TipoEventoLote.mortalidad => {'causa': ?_textoLimpio},
-        TipoEventoLote.descarte => {'motivo': ?_textoLimpio},
+        TipoEventoLote.mortalidad => {'causa': ?_textoLimpio, 'machos': ?_extraNumero},
+        TipoEventoLote.descarte => {'motivo': ?_textoLimpio, 'machos': ?_extraNumero},
         TipoEventoLote.alimento => {'alimento': ?_textoLimpio},
-        TipoEventoLote.produccionHuevos => {'rotos': ?leerNumero(_numero.text)?.round()},
+        TipoEventoLote.produccionHuevos => {
+            'rotos': ?leerNumero(_numero.text)?.round(),
+            'incubables': ?_extraNumero,
+          },
         TipoEventoLote.ventaHuevos => {'precioUsd': ?leerNumero(_numero.text), 'comprador': ?_textoLimpio},
         TipoEventoLote.venta => {
             'precioUsd': ?leerNumero(_numero.text),
             'comprador': ?_textoLimpio,
+            'machos': ?_extraNumero,
             if (_guiaElegida != null)
               'guiaId': _guiaElegida!.id
             else if (_guia.text.trim().isNotEmpty)
@@ -634,11 +767,30 @@ class _RegistroLoteSheetState extends State<RegistroLoteSheet> {
           textCapitalization: TextCapitalization.sentences,
         );
 
+    // En reproductoras y patio: cuántos de los que salen son gallos.
+    final gallos = _gallos
+        ? <Widget>[
+            TextFormField(
+              controller: _extra,
+              decoration: const InputDecoration(labelText: 'De ellos, gallos (opcional)'),
+              keyboardType: TextInputType.number,
+              validator: (v) => _entero(v, requerido: false),
+            ),
+            sep,
+          ]
+        : const <Widget>[];
+
     switch (_tipo) {
       case TipoEventoLote.mortalidad:
-        return [cantidad('Murieron'), sep, texto('Causa (opcional)', pista: 'Ej. calor, ascitis, aplastamiento'), sep];
+        return [
+          cantidad('Murieron'),
+          sep,
+          ...gallos,
+          texto('Causa (opcional)', pista: 'Ej. calor, ascitis, aplastamiento'),
+          sep,
+        ];
       case TipoEventoLote.descarte:
-        return [cantidad('Descartados'), sep, texto('Motivo (opcional)'), sep];
+        return [cantidad('Descartados'), sep, ...gallos, texto('Motivo (opcional)'), sep];
       case TipoEventoLote.alimento:
         return [
           TextFormField(
@@ -681,6 +833,18 @@ class _RegistroLoteSheetState extends State<RegistroLoteSheet> {
               ),
             ),
           ]),
+          if (_gallos) ...[
+            sep,
+            TextFormField(
+              controller: _extra,
+              decoration: const InputDecoration(
+                labelText: 'Apartados para incubar (opcional)',
+                helperText: 'Huevo fértil: no cuenta como huevo de mesa',
+              ),
+              keyboardType: TextInputType.number,
+              validator: (v) => _entero(v, requerido: false),
+            ),
+          ],
           if (_l.retiroHuevoHasta != null) ...[
             const SizedBox(height: AgroEspacio.xs),
             Text(
@@ -749,6 +913,7 @@ class _RegistroLoteSheetState extends State<RegistroLoteSheet> {
             Expanded(child: texto('Comprador (opcional)')),
           ]),
           sep,
+          ...gallos,
           CampoGuiaVenta(
             guia: _guiaElegida,
             alElegir: () async {
