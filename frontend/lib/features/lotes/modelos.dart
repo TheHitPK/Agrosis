@@ -46,7 +46,9 @@ enum TipoEventoLote {
   observacion('OBSERVACION', 'Observación', Icons.notes_rounded),
   anulacion('ANULACION', 'Anulación', Icons.undo_rounded, usuario: false),
   traslado('TRASLADO', 'Traslado a otra finca', Icons.local_shipping_outlined, usuario: false),
-  division('DIVISION', 'Separados a otro lote', Icons.call_split_rounded, usuario: false);
+  division('DIVISION', 'Separados a otro lote', Icons.call_split_rounded, usuario: false),
+  // Camada destetada de una cerda que entra a este lote (se registra y se anula desde la cerda).
+  incorporacion('INCORPORACION', 'Entrada de camada', Icons.add_circle_outline_rounded, usuario: false);
 
   const TipoEventoLote(this.codigo, this.etiqueta, this.icono, {this.usuario = true});
   final String codigo;
@@ -187,7 +189,7 @@ class EventoLote {
     String n(int c) => '${formatearEntero(c)} ${nombreAnimales(especieId, cantidad: c)}';
     final partes = <String>[
       switch (tipo) {
-        TipoEventoLote.ingreso => n(cantidad ?? 0),
+        TipoEventoLote.ingreso || TipoEventoLote.incorporacion => n(cantidad ?? 0),
         TipoEventoLote.mortalidad || TipoEventoLote.descarte => n(cantidad ?? 0),
         TipoEventoLote.venta => n(cantidad ?? 0),
         TipoEventoLote.produccionHuevos || TipoEventoLote.ventaHuevos => '${formatearEntero(cantidad ?? 0)} huevos',
@@ -202,7 +204,10 @@ class EventoLote {
       if (tipo == TipoEventoLote.division && datos['guiaMovilizacion'] != null) 'guía ${datos['guiaMovilizacion']}',
       if (tipo == TipoEventoLote.ingreso && datos['origenCodigo'] != null) 'separados del lote ${datos['origenCodigo']}',
       if (tipo == TipoEventoLote.ingreso && datos['fincaOrigen'] != null) 'desde ${datos['fincaOrigen']}',
-      if (tipo == TipoEventoLote.ingreso && kg != null) 'promedio ${formatearKg(kg!)}',
+      if ((tipo == TipoEventoLote.ingreso || tipo == TipoEventoLote.incorporacion) && datos['madre'] != null)
+        'camada de la cerda ${datos['madre']}',
+      if ((tipo == TipoEventoLote.ingreso || tipo == TipoEventoLote.incorporacion) && kg != null)
+        'promedio ${formatearKg(kg!)}',
       if (tipo == TipoEventoLote.venta && kg != null) '${formatearNumero(kg!)} kg',
       if ((tipo == TipoEventoLote.venta || tipo == TipoEventoLote.ventaHuevos) && datos['precioUsd'] != null)
         'USD ${datos['precioUsd']}',

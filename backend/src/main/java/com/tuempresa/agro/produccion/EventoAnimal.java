@@ -37,7 +37,12 @@ public class EventoAnimal {
         // Sanidad (fase 4)
         VACUNACION, DESPARASITACION, TRATAMIENTO, REVISION,
         /** Paso a otra finca del mismo cliente ({@code datos.destinoId}); se guarda con la finca de origen. */
-        TRASLADO;
+        TRASLADO,
+        /**
+         * Destete de la camada de una cerda ({@code datos.destetados}): los lechones
+         * pasan a un lote (nuevo o existente) o se venden al destete.
+         */
+        DESTETE_CAMADA;
 
         /**
          * Aplicación de un producto: se registra por sanidad.AplicacionSanitariaService,
@@ -49,7 +54,7 @@ public class EventoAnimal {
 
         /** Eventos que solo aplican a hembras. */
         public boolean soloHembras() {
-            return this == SERVICIO || this == DIAGNOSTICO_PRENEZ || this == PARTO;
+            return this == SERVICIO || this == DIAGNOSTICO_PRENEZ || this == PARTO || this == DESTETE_CAMADA;
         }
 
         /** Eventos que crea el sistema en el alta, no el usuario directamente. */
@@ -106,7 +111,9 @@ public class EventoAnimal {
     public EventoAnimal(UUID id, Instant fecha, Animal animal, Tipo tipo, BigDecimal pesoKg,
                         Map<String, Object> datos, String observacion, UUID usuarioId) {
         this.id = id != null ? id : UUID.randomUUID();
-        this.fecha = fecha;
+        // La BD guarda microsegundos y redondea: truncar evita que el evento leído
+        // quede un instante después que el mismo en memoria (y se desordene la historia).
+        this.fecha = fecha.truncatedTo(java.time.temporal.ChronoUnit.MICROS);
         this.animalId = animal.getId();
         this.clienteId = animal.getClienteId();
         this.establecimientoId = animal.getEstablecimientoId();
@@ -116,7 +123,7 @@ public class EventoAnimal {
         this.datos = datos != null ? new HashMap<>(datos) : new HashMap<>();
         this.observacion = observacion;
         this.usuarioId = usuarioId;
-        this.registradoEn = Instant.now();
+        this.registradoEn = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
     }
 
     public UUID getId() { return id; }

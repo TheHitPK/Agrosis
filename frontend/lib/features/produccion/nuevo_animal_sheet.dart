@@ -48,6 +48,7 @@ class _FormularioAnimalState extends State<_FormularioAnimal> {
   final _costo = TextEditingController();
 
   Sexo _sexo = Sexo.h;
+  int _especieId = 1;
   Origen _origen = Origen.inventarioInicial;
   int? _razaId;
   String? _rodeoId;
@@ -70,9 +71,11 @@ class _FormularioAnimalState extends State<_FormularioAnimal> {
 
   Future<void> _cargarCatalogos() async {
     try {
-      final r = await Future.wait([widget.api.leer('/api/razas?especieId=1'), widget.api.leer('$_ruta/rodeos')]);
+      final r = await Future.wait(
+          [widget.api.leer('/api/razas?especieId=$_especieId'), widget.api.leer('$_ruta/rodeos')]);
       if (!mounted) return;
       setState(() {
+        _razaId = null;
         _razas = [for (final x in r[0] as List<dynamic>) Raza.desdeJson(x as Map<String, dynamic>)];
         _rodeos = [for (final x in r[1] as List<dynamic>) Rodeo.desdeJson(x as Map<String, dynamic>)];
       });
@@ -116,6 +119,7 @@ class _FormularioAnimalState extends State<_FormularioAnimal> {
         'identificacion': identificacion,
         if (_nombre.text.trim().isNotEmpty) 'nombre': _nombre.text.trim(),
         'sexo': _sexo.codigo,
+        'especieId': _especieId,
         'origen': _origen.codigo,
         'razaId': ?_razaId,
         'rodeoId': ?_rodeoId,
@@ -166,6 +170,27 @@ class _FormularioAnimalState extends State<_FormularioAnimal> {
             children: [
               Text('Nuevo animal', style: t.headlineSmall),
               const SizedBox(height: AgroEspacio.l),
+              // Los cerdos de levante y engorde van por lote; aquí, el pie de cría (cerdas y verracos).
+              SegmentedButton<int>(
+                segments: const [
+                  ButtonSegment(value: 1, label: Text('Bovino')),
+                  ButtonSegment(value: 2, label: Text('Cerdo')),
+                  ButtonSegment(value: 3, label: Text('Cabra')),
+                  ButtonSegment(value: 4, label: Text('Oveja')),
+                ],
+                selected: {_especieId},
+                onSelectionChanged: (s) {
+                  setState(() => _especieId = s.first);
+                  _cargarCatalogos();
+                },
+                showSelectedIcon: false,
+              ),
+              if (_especieId == 2) ...[
+                const SizedBox(height: AgroEspacio.xs),
+                Text('Cerdas y verracos de cría. Los lechones y cerdos de engorde se llevan por lote.',
+                    style: t.bodySmall),
+              ],
+              const SizedBox(height: AgroEspacio.m),
               SegmentedButton<Sexo>(
                 segments: [
                   for (final s in Sexo.values) ButtonSegment(value: s, label: Text(s.etiqueta), icon: Icon(s.icono)),

@@ -74,7 +74,12 @@ public final class ProyeccionLote {
         Set<String> anulados = anulados(historial);
         List<EventoLote> vigentes = historial.stream()
                 .filter(e -> e.getTipo() != EventoLote.Tipo.ANULACION && !anulados.contains(e.getId().toString()))
-                .sorted(Comparator.comparing(EventoLote::getFecha).thenComparing(EventoLote::getRegistradoEn))
+                // A la misma fecha, primero entran los animales (una venta al destete va en el mismo
+                // instante que el ingreso, y el reloj puede darles el mismo registrado_en).
+                .sorted(Comparator.comparing(EventoLote::getFecha)
+                        .thenComparing(e -> e.getTipo() == EventoLote.Tipo.INGRESO
+                                || e.getTipo() == EventoLote.Tipo.INCORPORACION ? 0 : 1)
+                        .thenComparing(EventoLote::getRegistradoEn))
                 .toList();
 
         int inicial = 0, actual = 0, muertes = 0, descartes = 0, vendidos = 0;
@@ -107,6 +112,17 @@ public final class ProyeccionLote {
                     // Lote nacido de una división: hereda el retiro vigente del lote de origen.
                     retiro = masTarde(retiro, e.dato(DATO_RETIRO_CARNE));
                     retiroHuevo = masTarde(retiroHuevo, e.dato(DATO_RETIRO_HUEVO));
+                }
+                case INCORPORACION -> {
+                    // Peso promedio (actual y de ingreso) ponderado por los animales que había y los que entran.
+                    if (e.getKg() != null) {
+                        peso = ponderado(peso, actual, e.getKg(), c);
+                        pesoIngreso = ponderado(pesoIngreso, inicial, e.getKg(), c);
+                        fechaPeso = e.getFecha();
+                    }
+                    inicial += c;
+                    actual += c;
+                    cerradoEn = null;
                 }
                 case DIVISION -> {
                     separados += c;
@@ -206,14 +222,20 @@ public final class ProyeccionLote {
 
     /** Peso promedio conocido a esa fecha (para el INGRESO del lote nuevo de una división). */
     public static BigDecimal pesoAl(List<EventoLote> historial, Instant fecha) {
-        Set<String> anulados = anulados(historial);
-        return historial.stream()
-                .filter(e -> e.getTipo() != EventoLote.Tipo.ANULACION && !anulados.contains(e.getId().toString()))
-                .filter(e -> (e.getTipo() == EventoLote.Tipo.PESADA || e.getTipo() == EventoLote.Tipo.INGRESO)
-                        && e.getKg() != null && !e.getFecha().isAfter(fecha))
-                .max(Comparator.comparing(EventoLote::getFecha).thenComparing(EventoLote::getRegistradoEn))
-                .map(EventoLote::getKg)
-                .orElse(null);
+        // Las anulaciones valen siempre; el resto, solo lo ocurrido hasta esa fecha
+        // (así las incorporaciones entran ponderadas, como en el estado).
+        return calcular(historial.stream()
+                .filter(e -> e.getTipo() == EventoLote.Tipo.ANULACION || !e.getFecha().isAfter(fecha))
+                .toList()).pesoPromedioKg();
+    }
+
+    /** Promedio de dos grupos; sin peso conocido en el primero, manda el del segundo. */
+    static BigDecimal ponderado(BigDecimal pesoA, int cantidadA, BigDecimal pesoB, int cantidadB) {
+        if (pesoA == null || cantidadA <= 0) {
+            return pesoB;
+        }
+        return pesoA.multiply(BigDecimal.valueOf(cantidadA)).add(pesoB.multiply(BigDecimal.valueOf(cantidadB)))
+                .divide(BigDecimal.valueOf((long) cantidadA + cantidadB), 3, RoundingMode.HALF_UP);
     }
 
     private static LocalDate masTarde(LocalDate actual, String hasta) {

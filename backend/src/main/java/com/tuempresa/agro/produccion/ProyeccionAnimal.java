@@ -138,7 +138,7 @@ public final class ProyeccionAnimal {
                     s.apetito = Animal.Apetito.valueOf(apetito);
                 }
             }
-            case PESADA, OBSERVACION, ANULACION -> {
+            case PESADA, OBSERVACION, ANULACION, DESTETE_CAMADA -> {
                 // PESADA ya se aplicó arriba; el resto no cambia el estado.
             }
         }

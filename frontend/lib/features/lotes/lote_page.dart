@@ -367,6 +367,7 @@ class _Contenido extends StatelessWidget {
                 ?e.observacion,
               ].where((s) => s.isNotEmpty).join(' · ')),
               trailing: alAnular != null && !e.anulado && e.tipo != TipoEventoLote.ingreso
+                      && e.tipo != TipoEventoLote.incorporacion
                   ? IconButton(
                       tooltip: 'Anular este registro',
                       icon: const Icon(Icons.undo_rounded),

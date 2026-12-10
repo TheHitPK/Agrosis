@@ -135,6 +135,35 @@ public final class ProduccionDtos {
     public record Amamantando(AnimalRef cria, int dias) {
     }
 
+    /**
+     * Ciclo reproductivo de una hembra (se calcula al leer). Lo de camada e
+     * indicadores de granja es de cerdas; en el resto queda null.
+     */
+    public record Reproduccion(
+            LocalDate ultimoServicio,
+            /** Último servicio + gestación de la especie (solo servida o preñada). */
+            LocalDate partoProbable,
+            Integer diasGestacion,
+            /** Celos servidos en este ciclo (más de uno = repitió). */
+            int celosServidos,
+            /** Nacidos vivos del parto sin destetar. */
+            Integer camadaAlPie,
+            LocalDate fechaPartoCamada,
+            Integer diasLactancia,
+            /** Días desde el destete sin volver a servirla. */
+            Integer diasDesdeDestete,
+            /** Días del último destete al primer servicio siguiente. */
+            Integer intervaloDesteteServicio,
+            int partosRegistrados,
+            Integer intervaloPartosDias,
+            BigDecimal partosPorAnio,
+            BigDecimal promedioNacidosTotales,
+            BigDecimal promedioNacidosVivos,
+            BigDecimal promedioDestetados,
+            BigDecimal mortalidadLactanciaPct,
+            BigDecimal destetadosPorAnio) {
+    }
+
     /** Desempeño de un macho como reproductor. */
     public record ComoPadre(int servicios, int crias, List<AnimalRef> ultimasCrias) {
     }
@@ -171,6 +200,8 @@ public final class ProduccionDtos {
             Amamantando amamantando,
             /** Solo machos. */
             ComoPadre comoPadre,
+            /** Solo hembras. */
+            Reproduccion reproduccion,
             List<EventoDto> eventos) {
     }
 

@@ -59,6 +59,20 @@ class _FormularioEventoState extends State<_FormularioEvento> {
   final _criaId = TextEditingController();
   final _criaPeso = TextEditingController();
 
+  // Cerdas: parto con camada y destete de la camada.
+  final _vivos = TextEditingController();
+  final _muertos = TextEditingController();
+  final _momificados = TextEditingController();
+  final _pesoCamada = TextEditingController();
+  final _destetados = TextEditingController();
+  final _pesoDestete = TextEditingController();
+  final _codigoLote = TextEditingController();
+  final _ubicacion = TextEditingController();
+  String _destinoCamada = 'NUEVO'; // NUEVO, EXISTENTE o VENTA
+  String _propositoLote = 'LEVANTE';
+  List<Map<String, dynamic>>? _lotesAbiertos;
+  String? _loteId;
+
   /// Se genera una vez: si el envío falla y se reintenta, el backend no duplica.
   final String _idEvento = uuidV4();
 
@@ -84,19 +98,28 @@ class _FormularioEventoState extends State<_FormularioEvento> {
 
   Animal get _animal => widget.detalle.animal;
 
+  /// Cerdo (especie 2): la camada se cuenta en el parto y se desteta a un lote.
+  bool get _cerdo => _animal.especieId == 2;
+
   List<TipoEvento> get _tipos => TipoEvento.values
       .where((t) => t.usuario && (!t.soloHembras || _animal.sexo == Sexo.h))
+      .where((t) => t != TipoEvento.desteteCamada || _cerdo)
       .toList();
 
   @override
   void initState() {
     super.initState();
+    if (_cerdo) _conCria = false; // los lechones no se registran uno por uno
     if (_tipo == TipoEvento.servicio) _cargarToros();
+    if (_tipo == TipoEvento.desteteCamada) _cargarLotes();
   }
 
   @override
   void dispose() {
-    for (final c in [_peso, _texto1, _texto2, _numero, _observacion, _criaId, _criaPeso]) {
+    for (final c in [
+      _peso, _texto1, _texto2, _numero, _observacion, _criaId, _criaPeso, _vivos, _muertos, _momificados,
+      _pesoCamada, _destetados, _pesoDestete, _codigoLote, _ubicacion,
+    ]) {
       c.dispose();
     }
     super.dispose();
@@ -113,6 +136,21 @@ class _FormularioEventoState extends State<_FormularioEvento> {
     });
     if (t == TipoEvento.cambioRodeo && _rodeos == null) _cargarRodeos();
     if (t == TipoEvento.servicio && _toros == null) _cargarToros();
+    if (t == TipoEvento.desteteCamada && _lotesAbiertos == null) _cargarLotes();
+  }
+
+  /// Lotes abiertos de cerdos de la finca, para sumarles la camada.
+  Future<void> _cargarLotes() async {
+    try {
+      final r = await widget.api.leer('/api/establecimientos/${widget.establecimientoId}/lotes') as List<dynamic>;
+      if (!mounted) return;
+      setState(() => _lotesAbiertos = [
+            for (final x in r)
+              if ((x as Map<String, dynamic>)['especieId'] == _animal.especieId) x,
+          ]);
+    } on ApiException {
+      if (mounted) setState(() => _lotesAbiertos = const []);
+    }
   }
 
   Future<void> _cargarToros() async {
@@ -121,7 +159,8 @@ class _FormularioEventoState extends State<_FormularioEvento> {
       if (!mounted) return;
       setState(() => _toros = [
             for (final x in r)
-              if ((x as Map<String, dynamic>)['sexo'] == 'M') Animal.desdeJson(x),
+              if ((x as Map<String, dynamic>)['sexo'] == 'M' && x['especieId'] == _animal.especieId)
+                Animal.desdeJson(x),
           ]);
     } on ApiException {
       if (mounted) setState(() => _toros = const []);
@@ -171,6 +210,27 @@ class _FormularioEventoState extends State<_FormularioEvento> {
           if (_guia != null) 'guiaId': _guia!.id else 'guiaMovilizacion': ?texto(_texto2),
         },
       TipoEvento.muerte => {'causa': ?texto(_texto1)},
+      TipoEvento.parto when _cerdo => {
+          'nacidosVivos': ?_num(_vivos.text)?.round(),
+          'nacidosMuertos': ?_num(_muertos.text)?.round(),
+          'momificados': ?_num(_momificados.text)?.round(),
+          'pesoCamadaKg': ?_num(_pesoCamada.text),
+        },
+      TipoEvento.desteteCamada => {
+          'destetados': _num(_destetados.text)?.round() ?? 0,
+          'pesoPromedioKg': ?_num(_pesoDestete.text),
+          if (_destinoCamada == 'EXISTENTE') 'loteId': _loteId,
+          if (_destinoCamada == 'NUEVO') ...{
+            'codigoLote': ?texto(_codigoLote),
+            'proposito': _propositoLote,
+            'ubicacion': ?texto(_ubicacion),
+          },
+          if (_destinoCamada == 'VENTA') ...{
+            'precioUsd': _num(_numero.text),
+            'comprador': ?texto(_texto1),
+            'guiaMovilizacion': ?texto(_texto2),
+          },
+        },
       _ => {},
     };
   }
@@ -180,6 +240,11 @@ class _FormularioEventoState extends State<_FormularioEvento> {
     if (!_form.currentState!.validate()) return;
     if (_tipo == TipoEvento.cambioRodeo && _rodeoDestino == null) {
       setState(() => _error = 'Elige el rodeo de destino');
+      return;
+    }
+    if (_tipo == TipoEvento.desteteCamada && _destinoCamada == 'EXISTENTE' && _loteId == null
+        && (_num(_destetados.text) ?? 0) > 0) {
+      setState(() => _error = 'Elige el lote al que van los lechones');
       return;
     }
     if (_tipo.esBaja && !await _confirmarBaja()) return;
@@ -199,7 +264,7 @@ class _FormularioEventoState extends State<_FormularioEvento> {
         'pesoKg': ?_num(_peso.text),
         'datos': _datos(),
         if (_observacion.text.trim().isNotEmpty) 'observacion': _observacion.text.trim(),
-        if (_tipo == TipoEvento.parto && _conCria)
+        if (_tipo == TipoEvento.parto && _conCria && !_cerdo)
           'cria': {
             'identificacion': _criaId.text.trim(),
             'sexo': _criaSexo.codigo,
@@ -305,6 +370,18 @@ class _FormularioEventoState extends State<_FormularioEvento> {
     );
   }
 
+  Widget _campoEntero(TextEditingController c, String etiqueta, {bool requerido = false, int max = 30}) =>
+      TextFormField(
+        controller: c,
+        decoration: InputDecoration(labelText: etiqueta),
+        keyboardType: TextInputType.number,
+        validator: (v) {
+          if (v == null || v.trim().isEmpty) return requerido ? 'Requerido' : null;
+          final n = _num(v);
+          return n == null || n < 0 || n > max || n != n.roundToDouble() ? 'De 0 a $max' : null;
+        },
+      );
+
   List<Widget> _camposDelTipo() {
     const separador = SizedBox(height: AgroEspacio.m);
     Widget campoPeso({required bool requerido, String etiqueta = 'Peso'}) => TextFormField(
@@ -336,9 +413,11 @@ class _FormularioEventoState extends State<_FormularioEvento> {
             DropdownButtonFormField<String?>(
               initialValue: _toroId,
               isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: 'Toro',
-                helperText: 'La cría del próximo parto quedará como hija de este toro',
+              decoration: InputDecoration(
+                labelText: _cerdo ? 'Verraco' : 'Toro',
+                helperText: _cerdo
+                    ? 'Queda anotado en la cerda y en la ficha del verraco'
+                    : 'La cría del próximo parto quedará como hija de este toro',
               ),
               items: [
                 const DropdownMenuItem<String?>(value: null, child: Text('Otro / no registrado')),
@@ -352,7 +431,9 @@ class _FormularioEventoState extends State<_FormularioEvento> {
             TextFormField(
               controller: _texto1,
               decoration:
-                  InputDecoration(labelText: _tipoServicio == 'IA' ? 'Pajuela / toro (opcional)' : 'Toro (opcional)'),
+                  InputDecoration(labelText: _tipoServicio == 'IA'
+                      ? (_cerdo ? 'Dosis / verraco (opcional)' : 'Pajuela / toro (opcional)')
+                      : (_cerdo ? 'Verraco (opcional)' : 'Toro (opcional)')),
             ),
             separador,
           ],
@@ -438,6 +519,172 @@ class _FormularioEventoState extends State<_FormularioEvento> {
                 final n = _num(v);
                 return (n == null || n < 1 || n > 10) ? 'Entre 1 y 10' : null;
               },
+            ),
+            separador,
+          ],
+        ];
+      case TipoEvento.parto when _cerdo:
+        return [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: _campoEntero(_vivos, 'Nacidos vivos', requerido: true)),
+              const SizedBox(width: AgroEspacio.m),
+              Expanded(child: _campoEntero(_muertos, 'Muertos')),
+              const SizedBox(width: AgroEspacio.m),
+              Expanded(child: _campoEntero(_momificados, 'Momificados')),
+            ],
+          ),
+          separador,
+          TextFormField(
+            controller: _pesoCamada,
+            decoration: const InputDecoration(
+              labelText: 'Peso de la camada al nacer (opcional)',
+              suffixText: 'kg',
+              helperText: 'Todos los vivos juntos',
+            ),
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            validator: (v) => _validarPeso(v, requerido: false, max: 60),
+          ),
+          separador,
+        ];
+      case TipoEvento.desteteCamada:
+        final rep = widget.detalle.reproduccion;
+        return [
+          if (rep?.camadaAlPie != null) ...[
+            Text('Camada al pie: ${rep!.camadaAlPie} lechones · ${rep.diasLactancia ?? 0} días de nacidos',
+                style: Theme.of(context).textTheme.bodyMedium),
+            separador,
+          ] else if (rep != null && rep.diasLactancia == null) ...[
+            const MensajeError('La cerda no tiene un parto sin destetar'),
+            separador,
+          ],
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: _campoEntero(_destetados, 'Lechones destetados', requerido: true, max: 40)),
+              const SizedBox(width: AgroEspacio.m),
+              Expanded(
+                child: TextFormField(
+                  controller: _pesoDestete,
+                  decoration: const InputDecoration(labelText: 'Peso promedio (opcional)', suffixText: 'kg'),
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  validator: (v) => _validarPeso(v, requerido: false, max: 40),
+                ),
+              ),
+            ],
+          ),
+          separador,
+          Text('¿Qué pasa con los lechones?', style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: AgroEspacio.s),
+          SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: 'NUEVO', label: Text('Lote nuevo')),
+              ButtonSegment(value: 'EXISTENTE', label: Text('A un lote')),
+              ButtonSegment(value: 'VENTA', label: Text('Se venden')),
+            ],
+            selected: {_destinoCamada},
+            onSelectionChanged: (s) => setState(() => _destinoCamada = s.first),
+            showSelectedIcon: false,
+          ),
+          separador,
+          if (_destinoCamada == 'NUEVO') ...[
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'LEVANTE', label: Text('Levante')),
+                ButtonSegment(value: 'ENGORDE', label: Text('Engorde')),
+              ],
+              selected: {_propositoLote},
+              onSelectionChanged: (s) => setState(() => _propositoLote = s.first),
+              showSelectedIcon: false,
+            ),
+            separador,
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: _codigoLote,
+                    decoration: const InputDecoration(
+                      labelText: 'Código del lote (opcional)',
+                      helperText: 'Si lo dejas vacío: cerda-fecha',
+                    ),
+                    textCapitalization: TextCapitalization.characters,
+                    maxLength: 40,
+                  ),
+                ),
+                const SizedBox(width: AgroEspacio.m),
+                Expanded(
+                  child: TextFormField(
+                    controller: _ubicacion,
+                    decoration: const InputDecoration(labelText: 'Corral (opcional)'),
+                    maxLength: 80,
+                  ),
+                ),
+              ],
+            ),
+          ],
+          if (_destinoCamada == 'EXISTENTE') ...[
+            if (_lotesAbiertos == null)
+              const LinearProgressIndicator()
+            else if (_lotesAbiertos!.isEmpty)
+              const Text('No hay lotes de cerdos abiertos en esta finca: crea uno nuevo.')
+            else
+              DropdownButtonFormField<String>(
+                initialValue: _loteId,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Lote',
+                  helperText: 'Los lechones se suman a ese lote (camadas de varias cerdas juntas)',
+                ),
+                items: [
+                  for (final l in _lotesAbiertos!)
+                    DropdownMenuItem(
+                      value: l['id'] as String,
+                      child: Text('${l['codigo']} · ${l['cantidadActual']} cerdos'
+                          '${l['ubicacion'] == null ? '' : ' · ${l['ubicacion']}'}'),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _loteId = v),
+              ),
+            separador,
+          ],
+          if (_destinoCamada == 'VENTA') ...[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: _numero,
+                    decoration: const InputDecoration(
+                      labelText: 'Precio total',
+                      prefixText: 'USD ',
+                      helperText: 'Sale en Finanzas → Ventas',
+                    ),
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    validator: (v) {
+                      final n = _num(v ?? '');
+                      return n == null || n < 0 ? 'Indica el precio' : null;
+                    },
+                  ),
+                ),
+                const SizedBox(width: AgroEspacio.m),
+                Expanded(
+                  child: TextFormField(
+                    controller: _texto1,
+                    decoration: const InputDecoration(labelText: 'Comprador (opcional)'),
+                  ),
+                ),
+              ],
+            ),
+            separador,
+            TextFormField(
+              controller: _texto2,
+              decoration: InputDecoration(
+                labelText: widget.api.exigirGuiaVenta ? 'N° de guía' : 'N° de guía (opcional)',
+              ),
+              validator: (v) =>
+                  widget.api.exigirGuiaVenta && (v?.trim().isEmpty ?? true) ? 'La cuenta exige la guía' : null,
             ),
             separador,
           ],

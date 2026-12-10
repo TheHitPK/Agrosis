@@ -65,6 +65,8 @@ public class AnimalService {
     public static final String DATO_METODO = "metodo";
     public static final String METODO_BASCULA = "BASCULA";
     public static final String METODO_FOTO = "FOTO";
+    /** En DESTETE_CAMADA: peso promedio por lechón al destete. */
+    static final String DATO_PESO_DESTETE = "pesoPromedioKg";
 
     private static final Map<Tipo, Set<String>> DATOS_PERMITIDOS = Map.ofEntries(
             // pesoMinKg/pesoMaxKg no vienen del cliente: se copian de la estimación.
@@ -76,7 +78,11 @@ public class AnimalService {
             Map.entry(Tipo.REVISION, Set.of("diagnostico", "veterinario", ProyeccionAnimal.DATO_CONDICION,
                     ProyeccionAnimal.DATO_APETITO, "temperatura", "proximaRevision")),
             Map.entry(Tipo.DIAGNOSTICO_PRENEZ, Set.of(ProyeccionAnimal.DATO_RESULTADO, "mesesGestacion")),
-            Map.entry(Tipo.PARTO, Set.of("tipoParto")),
+            Map.entry(Tipo.PARTO, Set.of("tipoParto", ReproduccionHembra.DATO_VIVOS, ReproduccionHembra.DATO_MUERTOS,
+                    ReproduccionHembra.DATO_MOMIFICADOS, "pesoCamadaKg")),
+            // loteNuevo, loteCodigo y madre los pone el backend.
+            Map.entry(Tipo.DESTETE_CAMADA, Set.of(ReproduccionHembra.DATO_DESTETADOS, DATO_PESO_DESTETE, "loteId",
+                    "codigoLote", "proposito", "ubicacion", "precioUsd", "comprador", GuiasDeVenta.DATO_NUMERO)),
             Map.entry(Tipo.CAMBIO_RODEO, Set.of(ProyeccionAnimal.DATO_RODEO)),
             Map.entry(Tipo.VENTA, Set.of("precioUsd", "comprador", GuiasDeVenta.DATO_NUMERO, GuiasDeVenta.DATO_GUIA,
                     VentaVariosService.DATO_VENTA)),
@@ -94,12 +100,14 @@ public class AnimalService {
     private final RodeoRepository rodeos;
     private final EntityManager em;
     private final GuiasDeVenta guias;
+    private final LoteService lotes;
     private final String urlBaseQr;
 
     public AnimalService(AccesoEstablecimiento acceso, AnimalRepository animales, EventoAnimalRepository eventos,
                          EspecieRepository especies, RazaRepository razas, RodeoRepository rodeos, EntityManager em,
-                         GuiasDeVenta guias, AgroProperties props) {
+                         GuiasDeVenta guias, LoteService lotes, AgroProperties props) {
         this.guias = guias;
+        this.lotes = lotes;
         this.urlBaseQr = props.qr().urlBase().replaceAll("/+$", "");
         this.acceso = acceso;
         this.animales = animales;
@@ -303,8 +311,20 @@ public class AnimalService {
             Animal cria = registrarCria(a, r.cria(), fecha, u);
             datos.put("criaId", cria.getId().toString());
         }
+        UUID id = r.id() != null ? r.id() : UUID.randomUUID();
+        if (tipo == Tipo.DESTETE_CAMADA) {
+            destetarCamada(a, id, fecha, datos, u);
+        }
+        if (tipo == Tipo.ANULACION) {
+            EventoAnimal original = eventos.findFirstByClienteIdAndId(a.getClienteId(),
+                    uuid(datos.get(ProyeccionAnimal.DATO_EVENTO_ANULADO).toString())).orElseThrow();
+            if (original.getTipo() == Tipo.DESTETE_CAMADA && original.dato("loteId") != null) {
+                lotes.deshacerCamada(a.getClienteId(), UUID.fromString(original.dato("loteId")), original.getId(),
+                        Boolean.parseBoolean(original.dato("loteNuevo")), fecha, u);
+            }
+        }
 
-        em.persist(new EventoAnimal(r.id(), fecha, a, tipo, r.pesoKg(), datos, r.observacion(), u.id()));
+        em.persist(new EventoAnimal(id, fecha, a, tipo, r.pesoKg(), datos, r.observacion(), u.id()));
         recalcular(a);
         return true;
     }
@@ -385,6 +405,23 @@ public class AnimalService {
                 validarRodeo(uuid(rodeoId.toString()), a.getEstablecimientoId(), a.getClienteId());
             }
             case TRASLADO -> validarTraslado(a, datos, fecha);
+            case PARTO -> {
+                Integer vivos = entero(datos, ReproduccionHembra.DATO_VIVOS, "nacidos vivos", 30);
+                entero(datos, ReproduccionHembra.DATO_MUERTOS, "nacidos muertos", 30);
+                entero(datos, ReproduccionHembra.DATO_MOMIFICADOS, "momificados", 30);
+                Object peso = datos.get("pesoCamadaKg");
+                if (peso != null && (numero(peso, "peso de la camada") <= 0 || numero(peso, "peso de la camada") > 60)) {
+                    throw invalido("El peso de la camada va en kg (toda la camada al nacer, hasta 60)");
+                }
+                if (a.getEspecieId() == Especie.PORCINO && vivos == null) {
+                    throw invalido("Indica cuántos lechones nacieron vivos");
+                }
+                if (a.getEspecieId() == Especie.PORCINO && ReproduccionHembra.camadaAlPie(historialDe(a)) != null) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "La cerda tiene una camada sin destetar: registra primero el destete");
+                }
+            }
+            case DESTETE_CAMADA -> validarDesteteCamada(a, datos, fecha);
             case ANULACION -> {
                 Object eventoId = datos.get(ProyeccionAnimal.DATO_EVENTO_ANULADO);
                 if (eventoId == null) {
@@ -402,6 +439,15 @@ public class AnimalService {
                 if (original.getTipo() == Tipo.VENTA) {
                     guias.verificarSinNotaDeEntrega(a.getClienteId(), original.getId());
                 }
+                if (original.getTipo() == Tipo.DESTETE_CAMADA) {
+                    Set<String> anul = anulados(historialDe(a));
+                    boolean partoDespues = historialDe(a).stream().anyMatch(e -> e.getTipo() == Tipo.PARTO
+                            && e.getFecha().isAfter(original.getFecha()) && !anul.contains(e.getId().toString()));
+                    if (partoDespues) {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT,
+                                "La cerda volvió a parir después de ese destete: anula primero ese parto");
+                    }
+                }
             }
             default -> {
                 // VENTA, MUERTE, PARTO, DESTETE, OBSERVACION: sin datos obligatorios.
@@ -409,6 +455,111 @@ public class AnimalService {
         }
         if (tipo != Tipo.PARTO && r.cria() != null) {
             throw invalido("Solo el parto puede registrar una cría");
+        }
+    }
+
+    private List<EventoAnimal> historialDe(Animal a) {
+        return eventos.findByClienteIdAndAnimalIdOrderByFechaDescRegistradoEnDesc(a.getClienteId(), a.getId());
+    }
+
+    /** Entero opcional entre 0 y {@code max}; lo deja guardado como entero. */
+    private static Integer entero(Map<String, Object> datos, String clave, String campo, int max) {
+        Object v = datos.get(clave);
+        if (v == null) {
+            return null;
+        }
+        double d = numero(v, campo);
+        if (d < 0 || d > max || d != Math.floor(d)) {
+            throw invalido("Valor inválido para " + campo + " (entero de 0 a " + max + ")");
+        }
+        datos.put(clave, (int) d);
+        return (int) d;
+    }
+
+    /**
+     * Destete de la camada de una cerda: tiene que haber un parto sin destetar
+     * anterior a la fecha. Los lechones van a un lote abierto ({@code loteId}) o
+     * a uno nuevo (código opcional), y se pueden vender ese mismo día
+     * ({@code precioUsd}, solo con lote nuevo).
+     */
+    private void validarDesteteCamada(Animal a, Map<String, Object> datos, Instant fecha) {
+        if (a.getEspecieId() != Especie.PORCINO) {
+            throw invalido("El destete de camada es de cerdas; en las otras especies se desteta cada cría");
+        }
+        ReproduccionHembra.CamadaAlPie camada = ReproduccionHembra.camadaAlPie(historialDe(a));
+        if (camada == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "La cerda no tiene una camada sin destetar");
+        }
+        LocalDate dia = fecha.atZone(ZONA).toLocalDate();
+        if (dia.isBefore(camada.parto())) {
+            throw invalido("El destete no puede ser anterior al parto (" + camada.parto() + ")");
+        }
+        Integer destetados = entero(datos, ReproduccionHembra.DATO_DESTETADOS, "lechones destetados", 40);
+        if (destetados == null) {
+            throw invalido("Indica cuántos lechones se destetaron");
+        }
+        Object peso = datos.get(DATO_PESO_DESTETE);
+        if (peso != null && (numero(peso, "peso al destete") <= 0 || numero(peso, "peso al destete") > 40)) {
+            throw invalido("El peso al destete es por lechón (promedio), hasta 40 kg");
+        }
+        Object proposito = datos.get("proposito");
+        if (proposito != null && !"LEVANTE".equals(proposito) && !"ENGORDE".equals(proposito)) {
+            throw invalido("El lote de los lechones es de LEVANTE o de ENGORDE");
+        }
+        boolean venta = datos.get("precioUsd") != null;
+        if (venta && numero(datos.get("precioUsd"), "precio") < 0) {
+            throw invalido("El precio no puede ser negativo");
+        }
+        if (venta && datos.get("loteId") != null) {
+            throw invalido("La venta al destete va sin lote: los lechones se venden directo");
+        }
+        if (destetados == 0 && (venta || datos.get("loteId") != null)) {
+            throw invalido("Sin lechones destetados no hay nada que llevar al lote ni vender");
+        }
+        if (datos.get("loteId") != null) {
+            uuid(datos.get("loteId").toString());
+        }
+    }
+
+    /** Lleva los lechones al lote (y los vende, si corresponde); deja en el destete el lote al que fueron. */
+    private void destetarCamada(Animal a, UUID desteteId, Instant fecha, Map<String, Object> datos, UsuarioActual u) {
+        int destetados = (Integer) datos.get(ReproduccionHembra.DATO_DESTETADOS);
+        if (destetados == 0) {
+            return;
+        }
+        LocalDate dia = fecha.atZone(ZONA).toLocalDate();
+        ReproduccionHembra.CamadaAlPie camada = ReproduccionHembra.camadaAlPie(historialDe(a));
+        int edad = (int) java.time.temporal.ChronoUnit.DAYS.between(camada.parto(), dia);
+        Object peso = datos.get(DATO_PESO_DESTETE);
+        Object loteId = datos.get("loteId");
+        Object codigo = datos.get("codigoLote");
+        String cod = codigo == null || codigo.toString().isBlank()
+                ? a.getIdentificacion() + "-" + dia.format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE)
+                : codigo.toString().trim();
+        if (cod.length() > 40) {
+            throw invalido("El código del lote es muy largo (máximo 40)");
+        }
+        Object proposito = datos.get("proposito");
+        LoteService.CamadaEnLote destino = lotes.recibirCamada(a, desteteId, fecha, destetados,
+                peso == null ? null : new BigDecimal(peso.toString()),
+                loteId == null ? null : UUID.fromString(loteId.toString()), cod,
+                proposito == null ? null : Lote.Proposito.valueOf(proposito.toString()),
+                datos.get("ubicacion") == null ? null : datos.get("ubicacion").toString(), edad, u);
+        datos.put("loteId", destino.lote().getId().toString());
+        datos.put("loteCodigo", destino.lote().getCodigo());
+        datos.put("loteNuevo", destino.nuevo());
+        datos.remove("codigoLote");
+        if (datos.get("precioUsd") != null) {
+            Map<String, Object> venta = new HashMap<>();
+            venta.put("precioUsd", datos.get("precioUsd"));
+            if (datos.get("comprador") != null) {
+                venta.put("comprador", datos.get("comprador"));
+            }
+            // Número de guía escrito a mano (el lote nace hoy: no puede estar en una guía registrada).
+            if (datos.get(GuiasDeVenta.DATO_NUMERO) != null) {
+                venta.put(GuiasDeVenta.DATO_NUMERO, datos.get(GuiasDeVenta.DATO_NUMERO));
+            }
+            lotes.venderCamada(destino.lote(), desteteId, fecha, destetados, venta);
         }
     }
 
@@ -681,10 +832,14 @@ public class AnimalService {
         CategoriaBovina cat = a.getEspecieId() == Especie.BOVINO
                 ? CategoriaBovina.de(a.getSexo(), a.getFechaNacimiento(), a.isDestetado(), a.getNumeroPartos(), hoy)
                 : null;
+        String etiqueta = cat != null ? cat.etiqueta()
+                : a.getEspecieId() == Especie.PORCINO ? CategoriaPorcina.de(a.getSexo(), a.getFechaNacimiento(),
+                        a.isDestetado(), a.getNumeroPartos(), hoy).etiqueta()
+                : null;
         Integer edad = a.getFechaNacimiento() == null ? null
                 : (int) Period.between(a.getFechaNacimiento(), hoy).toTotalMonths();
         return new AnimalResumen(a.getId(), a.getEstablecimientoId(), a.getIdentificacion(), a.getNombre(),
-                a.getSexo(), a.getEspecieId(), RazaDto.de(a.getRaza()), cat, cat == null ? null : cat.etiqueta(),
+                a.getSexo(), a.getEspecieId(), RazaDto.de(a.getRaza()), cat, etiqueta,
                 edad, RodeoDto.de(rodeo), a.getEstado(), a.getPesoActualKg(), a.getFechaUltimoPeso(),
                 a.getEstadoReproductivo(), a.enRetiroCarne(hoy) ? a.getRetiroCarneHasta() : null,
                 a.getCondicionCorporal(), a.getFotoId());
@@ -739,7 +894,11 @@ public class AnimalService {
         return new AnimalDetalle(resumen(a, rodeo, hoy), a.getFechaNacimiento(), a.getOrigen(),
                 AnimalRef.de(madre), AnimalRef.de(padre), criasMadre.stream().map(AnimalRef::de).toList(),
                 a.getNumeroPartos(), a.getFechaUltimoParto(), a.isDestetado(), a.getFechaBaja(), gdp(eventosDto),
-                a.getQrToken(), urlQr(a), salud, amamantando, comoPadre, eventosDto);
+                a.getQrToken(), urlQr(a), salud, amamantando, comoPadre,
+                a.getSexo() == Animal.Sexo.H
+                        ? ReproduccionHembra.calcular(a.getEspecieId(), a.getEstadoReproductivo(), historial, hoy)
+                        : null,
+                eventosDto);
     }
 
     /** Lo que va impreso en el QR del arete. Abre la app en la ficha del animal (con sesión iniciada). */

@@ -421,6 +421,7 @@ class _Ficha extends StatelessWidget {
               ]),
             ],
           ],
+          if (detalle.reproduccion != null) _PanelReproduccion(detalle.reproduccion!),
           if (detalle.crias.isNotEmpty) ...[
             const SizedBox(height: AgroEspacio.m),
             Text('Crías', style: t.labelMedium?.copyWith(color: esquema.onSurfaceVariant)),
@@ -436,6 +437,48 @@ class _Ficha extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+/// Ciclo de la hembra: parto probable, camada al pie y, en cerdas, los índices de la granja.
+class _PanelReproduccion extends StatelessWidget {
+  const _PanelReproduccion(this.r);
+
+  final Reproduccion r;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final esquema = Theme.of(context).colorScheme;
+    String dec(double v) => formatearNumero(v, decimales: 1);
+    final ciclo = <Widget>[
+      if (r.partoProbable != null)
+        _Dato('Parto probable', '${formatearFecha(r.partoProbable!)} · ${r.diasGestacion} días de gestación'),
+      if (r.celosServidos > 1) _Dato('Repeticiones', '${r.celosServidos - 1}'),
+      if (r.camadaAlPie != null) _Dato('Camada al pie', '${r.camadaAlPie} lechones · ${r.diasLactancia} días'),
+      if (r.diasDesdeDestete != null) _Dato('Sin servir desde el destete', '${r.diasDesdeDestete} días'),
+    ];
+    final indices = <Widget>[
+      if (r.promedioNacidosVivos != null)
+        _Dato('Nacidos vivos por parto',
+            '${dec(r.promedioNacidosVivos!)} de ${dec(r.promedioNacidosTotales ?? r.promedioNacidosVivos!)}'),
+      if (r.promedioDestetados != null) _Dato('Destetados por parto', dec(r.promedioDestetados!)),
+      if (r.mortalidadLactanciaPct != null) _Dato('Mortalidad en lactancia', '${dec(r.mortalidadLactanciaPct!)} %'),
+      if (r.intervaloPartosDias != null) _Dato('Intervalo entre partos', '${r.intervaloPartosDias} días'),
+      if (r.destetadosPorAnio != null) _Dato('Destetados por año', dec(r.destetadosPorAnio!)),
+      if (r.intervaloDesteteServicio != null)
+        _Dato('Destete a servicio', '${r.intervaloDesteteServicio} días'),
+    ];
+    if (ciclo.isEmpty && indices.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: AgroEspacio.m),
+        Text('Reproducción', style: t.labelMedium?.copyWith(color: esquema.onSurfaceVariant)),
+        const SizedBox(height: AgroEspacio.xs),
+        Wrap(spacing: AgroEspacio.xl, runSpacing: AgroEspacio.m, children: [...ciclo, ...indices]),
+      ],
     );
   }
 }
@@ -916,7 +959,7 @@ String describirEvento(Evento e) {
     if (d['mesesGestacion'] != null) '${d['mesesGestacion']} meses de gestación',
     if (d['tipoServicio'] == 'IA') 'Inseminación artificial',
     if (d['tipoServicio'] == 'MONTA') 'Monta natural',
-    if (d['toro'] != null) 'Toro: ${d['toro']}',
+    if (d['toro'] != null) 'Padre: ${d['toro']}',
     if (d['origen'] == 'COMPRA') 'Compra',
     if (d['origen'] == 'INVENTARIO_INICIAL') 'Inventario inicial',
     if (d['partosPrevios'] != null) '${d['partosPrevios']} partos previos',
@@ -927,6 +970,15 @@ String describirEvento(Evento e) {
     if (d['causa'] != null) '${d['causa']}',
     if (d['motivo'] != null) '${d['motivo']}',
     if (d['criaId'] != null) 'Con cría registrada',
+    // Cerdas: camada
+    if (d['nacidosVivos'] != null) '${d['nacidosVivos']} vivos',
+    if (d['nacidosMuertos'] != null && d['nacidosMuertos'] != 0) '${d['nacidosMuertos']} muertos',
+    if (d['momificados'] != null && d['momificados'] != 0) '${d['momificados']} momificados',
+    if (d['pesoCamadaKg'] != null) 'camada ${formatearNumero(d['pesoCamadaKg'] as num)} kg',
+    if (d['destetados'] != null) '${d['destetados']} destetados',
+    if (d['pesoPromedioKg'] != null) 'promedio ${formatearNumero(d['pesoPromedioKg'] as num)} kg',
+    if (d['loteCodigo'] != null)
+      d['precioUsd'] != null ? 'vendidos (lote ${d['loteCodigo']})' : 'al lote ${d['loteCodigo']}',
     // Sanidad
     if (d['producto'] != null) '${d['producto']}',
     if (d['dosis'] != null) '${formatearNumero(d['dosis'] as num, decimales: 2)} ${d['unidad'] ?? ''}'.trim(),

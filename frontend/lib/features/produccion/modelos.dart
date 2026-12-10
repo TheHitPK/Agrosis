@@ -87,7 +87,9 @@ enum TipoEvento {
   desparasitacion('DESPARASITACION', 'Desparasitación', Icons.bug_report_outlined, usuario: false),
   tratamiento('TRATAMIENTO', 'Tratamiento', Icons.medication_outlined, usuario: false),
   // Se registra desde "Trasladar a otra finca" (elige la finca, el rodeo y la guía).
-  traslado('TRASLADO', 'Traslado a otra finca', Icons.local_shipping_outlined, usuario: false);
+  traslado('TRASLADO', 'Traslado a otra finca', Icons.local_shipping_outlined, usuario: false),
+  // Solo cerdas: los lechones pasan a un lote o se venden al destete.
+  desteteCamada('DESTETE_CAMADA', 'Destete de la camada', Icons.call_split_rounded, soloHembras: true);
 
   const TipoEvento(this.codigo, this.etiqueta, this.icono, {this.soloHembras = false, this.usuario = true});
   final String codigo;
@@ -260,6 +262,45 @@ class ComoPadre {
   final List<AnimalRef> ultimasCrias;
 }
 
+/// Ciclo reproductivo de una hembra; lo de camada e indicadores es de cerdas.
+class Reproduccion {
+  Reproduccion.desdeJson(Map<String, dynamic> j)
+      : ultimoServicio = _fecha(j['ultimoServicio']),
+        partoProbable = _fecha(j['partoProbable']),
+        diasGestacion = j['diasGestacion'] as int?,
+        celosServidos = j['celosServidos'] as int? ?? 0,
+        camadaAlPie = j['camadaAlPie'] as int?,
+        diasLactancia = j['diasLactancia'] as int?,
+        diasDesdeDestete = j['diasDesdeDestete'] as int?,
+        intervaloDesteteServicio = j['intervaloDesteteServicio'] as int?,
+        partosRegistrados = j['partosRegistrados'] as int? ?? 0,
+        intervaloPartosDias = j['intervaloPartosDias'] as int?,
+        promedioNacidosTotales = (j['promedioNacidosTotales'] as num?)?.toDouble(),
+        promedioNacidosVivos = (j['promedioNacidosVivos'] as num?)?.toDouble(),
+        promedioDestetados = (j['promedioDestetados'] as num?)?.toDouble(),
+        mortalidadLactanciaPct = (j['mortalidadLactanciaPct'] as num?)?.toDouble(),
+        destetadosPorAnio = (j['destetadosPorAnio'] as num?)?.toDouble();
+
+  final DateTime? ultimoServicio;
+  final DateTime? partoProbable;
+  final int? diasGestacion;
+  final int celosServidos;
+  final int? camadaAlPie;
+  final int? diasLactancia;
+  final int? diasDesdeDestete;
+  final int? intervaloDesteteServicio;
+  final int partosRegistrados;
+  final int? intervaloPartosDias;
+  final double? promedioNacidosTotales;
+  final double? promedioNacidosVivos;
+  final double? promedioDestetados;
+  final double? mortalidadLactanciaPct;
+  final double? destetadosPorAnio;
+
+  bool get conIndicadores =>
+      promedioNacidosVivos != null || promedioDestetados != null || intervaloPartosDias != null;
+}
+
 class Evento {
   const Evento({
     required this.id,
@@ -308,6 +349,7 @@ class AnimalDetalle {
     this.amamantando,
     this.diasAmamantando,
     this.comoPadre,
+    this.reproduccion,
     this.qrUrl,
   });
 
@@ -326,7 +368,7 @@ class AnimalDetalle {
         'pesoActualKg': peso,
         'fechaUltimoPeso': peso == null ? null : alta['fechaIngreso'] ?? alta['fechaNacimiento'],
         'establecimientoId': establecimientoId,
-        'especieId': 1,
+        'especieId': alta['especieId'] ?? 1,
       },
       'origen': alta['origen'],
       'fechaNacimiento': alta['fechaNacimiento'],
@@ -351,6 +393,9 @@ class AnimalDetalle {
             : AnimalRef.desdeJson((j['amamantando'] as Map<String, dynamic>)['cria'] as Map<String, dynamic>),
         diasAmamantando: (j['amamantando'] as Map<String, dynamic>?)?['dias'] as int?,
         comoPadre: j['comoPadre'] == null ? null : ComoPadre.desdeJson(j['comoPadre'] as Map<String, dynamic>),
+        reproduccion: j['reproduccion'] == null
+            ? null
+            : Reproduccion.desdeJson(j['reproduccion'] as Map<String, dynamic>),
         crias: [for (final c in j['crias'] as List<dynamic>) AnimalRef.desdeJson(c as Map<String, dynamic>)],
         numeroPartos: j['numeroPartos'] as int,
         fechaUltimoParto: _fecha(j['fechaUltimoParto']),
@@ -376,6 +421,9 @@ class AnimalDetalle {
 
   /// Solo machos: servicios y crías como padre.
   final ComoPadre? comoPadre;
+
+  /// Solo hembras: parto probable, camada al pie e indicadores (cerdas).
+  final Reproduccion? reproduccion;
   final List<AnimalRef> crias;
   final int numeroPartos;
   final DateTime? fechaUltimoParto;

@@ -42,7 +42,9 @@ public class EventoLote {
         /** El lote entero pasa a otra finca propia (datos.destinoId); no saca animales. */
         TRASLADO,
         /** Parte de los animales pasa a un lote nuevo (datos.loteNuevoId), en esta finca o en otra. */
-        DIVISION;
+        DIVISION,
+        /** Entran animales a un lote abierto (p. ej. la camada destetada de una cerda: datos.madreId). */
+        INCORPORACION;
 
         /** Animales que salen del lote. */
         public boolean esSalida() {
@@ -103,7 +105,9 @@ public class EventoLote {
     public EventoLote(UUID id, Instant fecha, Lote lote, Tipo tipo, Integer cantidad, BigDecimal kg,
                       Map<String, Object> datos, String observacion, UUID usuarioId) {
         this.id = id != null ? id : UUID.randomUUID();
-        this.fecha = fecha;
+        // La BD guarda microsegundos y redondea: truncar evita que el evento leído
+        // quede un instante después que el mismo en memoria (y se desordene la historia).
+        this.fecha = fecha.truncatedTo(java.time.temporal.ChronoUnit.MICROS);
         this.loteId = lote.getId();
         this.clienteId = lote.getClienteId();
         this.establecimientoId = lote.getEstablecimientoId();
@@ -113,7 +117,7 @@ public class EventoLote {
         this.datos = datos != null ? new HashMap<>(datos) : new HashMap<>();
         this.observacion = observacion;
         this.usuarioId = usuarioId;
-        this.registradoEn = Instant.now();
+        this.registradoEn = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
     }
 
     public UUID getId() { return id; }

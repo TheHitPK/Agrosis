@@ -193,6 +193,9 @@ public class LoteService {
         if (tipo == Tipo.DIVISION) {
             throw invalido("La división se registra con «Partir el lote»");
         }
+        if (tipo == Tipo.INCORPORACION) {
+            throw invalido("Los lechones entran al lote con el destete de la cerda");
+        }
         Instant fecha = r.fecha() != null ? r.fecha() : Instant.now();
         validarNoFutura(fecha);
         if (fecha.isBefore(l.getFechaIngreso())) {
@@ -333,6 +336,134 @@ public class LoteService {
         return armarDetalle(nuevo);
     }
 
+    // ------------------------------------------------------------------ camadas (destete de cerdas)
+
+    static final String DATO_MADRE = "madreId";
+
+    /** Lote al que fue una camada destetada. */
+    public record CamadaEnLote(Lote lote, boolean nuevo) {
+    }
+
+    /**
+     * Los lechones destetados de una cerda entran a un lote: a uno abierto de la
+     * misma finca y especie (INCORPORACION) o a uno nuevo (INGRESO). Los ids se
+     * derivan del id del destete: reenviarlo no duplica. Lo llama
+     * {@link AnimalService} dentro de la transacción del destete.
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public CamadaEnLote recibirCamada(Animal madre, UUID desteteId, Instant fecha, int cantidad, BigDecimal pesoKg,
+                                      UUID loteId, String codigo, Lote.Proposito proposito, String ubicacion,
+                                      int edadDias, UsuarioActual u) {
+        Map<String, Object> datos = new HashMap<>();
+        datos.put(DATO_MADRE, madre.getId().toString());
+        datos.put("madre", madre.getIdentificacion());
+        datos.put("desteteId", desteteId.toString());
+        if (loteId != null) {
+            Lote l = lotes.findByIdAndClienteId(loteId, madre.getClienteId())
+                    .filter(x -> x.getEstablecimientoId().equals(madre.getEstablecimientoId()))
+                    .orElseThrow(() -> invalido("El lote no es de la finca de la cerda"));
+            if (!l.getEspecieId().equals(madre.getEspecieId())) {
+                throw invalido("El lote " + l.getCodigo() + " es de otra especie");
+            }
+            if (l.getEstado() != Lote.Estado.ACTIVO) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "El lote " + l.getCodigo() + " está cerrado");
+            }
+            if (fecha.isBefore(l.getFechaIngreso())) {
+                throw invalido("El destete es anterior al ingreso del lote " + l.getCodigo());
+            }
+            Instant ultimoTraslado = ProyeccionLote.calcular(
+                    eventos.findByClienteIdAndLoteIdOrderByFechaDescRegistradoEnDesc(l.getClienteId(), l.getId()))
+                    .ultimoTraslado();
+            if (ultimoTraslado != null && !fecha.isAfter(ultimoTraslado)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "El lote " + l.getCodigo() + " llegó a esta finca después del destete");
+            }
+            EventoLote entrada = new EventoLote(idDerivado(desteteId, "incorporacion"), fecha, l, Tipo.INCORPORACION,
+                    cantidad, pesoKg, datos, "Camada de la cerda " + madre.getIdentificacion(), u.id());
+            recalcular(l, List.of(entrada));
+            em.persist(entrada);
+            return new CamadaEnLote(l, false);
+        }
+        if (proposito == Lote.Proposito.POSTURA) {
+            throw invalido("Los lechones van a un lote de levante o de engorde");
+        }
+        String cod = codigo.trim();
+        if (lotes.existeCodigo(madre.getEstablecimientoId(), cod)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Ya existe el lote " + cod + " en esta finca");
+        }
+        Lote l = new Lote(idDerivado(desteteId, "lote"), madre.getClienteId(), madre.getEstablecimientoId(),
+                madre.getEspecieId(), madre.getRaza() == null ? null : madre.getRaza().getId(), cod,
+                proposito == null ? Lote.Proposito.LEVANTE : proposito,
+                ubicacion == null || ubicacion.isBlank() ? null : ubicacion.trim(), fecha, Math.min(edadDias, 3650));
+        em.persist(l);
+        em.persist(new EventoLote(null, fecha, l, Tipo.INGRESO, cantidad, pesoKg, datos,
+                "Camada de la cerda " + madre.getIdentificacion(), u.id()));
+        em.flush();
+        recalcular(l, List.of());
+        return new CamadaEnLote(l, true);
+    }
+
+    /** Venta de la camada el mismo día del destete (lechones vendidos al destete). */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void venderCamada(Lote l, UUID desteteId, Instant fecha, int cantidad, Map<String, Object> datosVenta) {
+        BigDecimal kg = l.getPesoPromedioKg() == null ? null
+                : l.getPesoPromedioKg().multiply(BigDecimal.valueOf(cantidad));
+        registrarEvento(l.getId(), new EventoLoteRequest(idDerivado(desteteId, "venta"), Tipo.VENTA, fecha, cantidad,
+                kg, datosVenta, null));
+    }
+
+    /**
+     * Anular el destete de una cerda: el lote nuevo queda cerrado en cero (solo si
+     * no tiene otros registros) o, si fue a un lote abierto, se anula su entrada.
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void deshacerCamada(UUID clienteId, UUID loteId, UUID desteteId, boolean nuevo, Instant fecha,
+                               UsuarioActual u) {
+        Lote l = lotes.findByIdAndClienteId(loteId, clienteId)
+                .orElseThrow(() -> invalido("No se encontró el lote de la camada"));
+        acceso.verificarEscritura(l.getEstablecimientoId());
+        List<EventoLote> historial =
+                eventos.findByClienteIdAndLoteIdOrderByFechaDescRegistradoEnDesc(clienteId, l.getId());
+        Set<String> anulados = ProyeccionLote.anulados(historial);
+        EventoLote entrada;
+        if (nuevo) {
+            long otros = historial.stream()
+                    .filter(e -> e.getTipo() != Tipo.INGRESO && e.getTipo() != Tipo.ANULACION
+                            && !anulados.contains(e.getId().toString()))
+                    .count();
+            if (otros > 0) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "El lote " + l.getCodigo()
+                        + " ya tiene registros (venta, pesadas…): anúlalos primero en el lote");
+            }
+            entrada = historial.stream().filter(e -> e.getTipo() == Tipo.INGRESO).findFirst().orElseThrow();
+        } else {
+            UUID id = idDerivado(desteteId, "incorporacion");
+            entrada = historial.stream().filter(e -> e.getId().equals(id)).findFirst()
+                    .orElseThrow(() -> invalido("No se encontró la entrada de la camada en el lote"));
+        }
+        if (anulados.contains(entrada.getId().toString())) {
+            return;
+        }
+        Instant cuando = fecha.isBefore(entrada.getFecha()) ? entrada.getFecha() : fecha;
+        EventoLote anulacion = new EventoLote(null, cuando, l, Tipo.ANULACION, null, null,
+                Map.of(ProyeccionLote.DATO_EVENTO_ANULADO, entrada.getId().toString(),
+                        "motivo", "Se anuló el destete de la cerda"),
+                null, u.id());
+        List<EventoLote> conAnulacion = new ArrayList<>(historial);
+        conAnulacion.add(anulacion);
+        try {
+            ProyeccionLote.aplicar(l, conAnulacion);
+        } catch (ProyeccionLote.SaldoNegativo e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "No se puede sacar la camada del lote "
+                    + l.getCodigo() + ": " + e.getMessage());
+        }
+        em.persist(anulacion);
+    }
+
+    static UUID idDerivado(UUID base, String sufijo) {
+        return UUID.nameUUIDFromBytes((base + ":" + sufijo).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
     /** Id del evento DIVISION a partir del id del lote nuevo: reenviar no duplica. */
     private static UUID idDivision(UUID loteNuevoId) {
         return UUID.nameUUIDFromBytes((loteNuevoId + ":division").getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -442,6 +573,9 @@ public class LoteService {
                         .orElseThrow(() -> invalido("El registro a anular no es de este lote"));
                 if (original.getTipo() == Tipo.INGRESO || original.getTipo() == Tipo.ANULACION) {
                     throw invalido("No se puede anular el ingreso ni otra anulación");
+                }
+                if (original.getTipo() == Tipo.INCORPORACION) {
+                    throw invalido("Esa camada se anula desde el destete en la ficha de la cerda");
                 }
                 if (original.getTipo() == Tipo.TRASLADO) {
                     validarAnulacionTraslado(l, original);
@@ -744,8 +878,12 @@ public class LoteService {
         BigDecimal costo = compra.add(gastos).add(sanidad);
         String origen = vigentes.stream().filter(x -> x.getTipo() == Tipo.INGRESO)
                 .map(x -> x.dato("origenCodigo")).filter(java.util.Objects::nonNull).findFirst().orElse(null);
+        boolean deCamada = vigentes.stream().anyMatch(x ->
+                (x.getTipo() == Tipo.INGRESO || x.getTipo() == Tipo.INCORPORACION) && x.dato(DATO_MADRE) != null);
         if (origen != null) {
             avisos.add("Viene de la división del lote " + origen + ": lo gastado antes sigue en ese lote");
+        } else if (deCamada && compra.signum() == 0) {
+            avisos.add("Lechones nacidos en la granja: no tienen compra; lo gastado en las cerdas queda en el hato");
         } else if (compra.signum() == 0) {
             avisos.add("Falta la compra del lote: imputa al lote la factura de los animales (Compra de animales)");
         }
