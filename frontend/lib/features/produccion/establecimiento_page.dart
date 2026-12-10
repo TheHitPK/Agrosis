@@ -13,7 +13,10 @@ import '../economia/rentabilidad_page.dart';
 import '../establecimientos/establecimiento.dart';
 import '../identificacion/foto_animal.dart';
 import '../identificacion/qr_animal.dart';
+import '../lotes/lote_page.dart';
 import '../lotes/lotes_page.dart';
+import '../lotes/modelos.dart' show LoteDetalle;
+import 'agregar_sheet.dart';
 import '../potreros/potreros_page.dart';
 import '../sanidad/sanidad_page.dart';
 import 'animal_page.dart';
@@ -200,16 +203,37 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
     super.dispose();
   }
 
+  /// Una sola puerta: se elige la especie y, en cerdos, uno por uno o en grupo.
   Future<void> _nuevo() async {
+    final que = await elegirQueAgregar(context);
+    if (que == null || !mounted) return;
+    if (que.enGrupo) return _nuevoLote(que.especieId);
     final creado = await mostrarNuevoAnimal(
       context,
       api: widget.sesion.api,
       establecimientoId: widget.establecimiento.id,
       puedeCrearRodeos: widget.sesion.perfil!.rol.gestionaEstablecimientos,
+      especieId: que.especieId,
     );
     if (creado == null || !mounted) return;
     _recargar();
     _abrir(creado.animal.id);
+  }
+
+  Future<void> _nuevoLote(int especieId) async {
+    final creado = await showModalBottomSheet<LoteDetalle>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      constraints: const BoxConstraints(maxWidth: 600),
+      builder: (_) =>
+          NuevoLoteSheet(api: widget.sesion.api, establecimientoId: widget.establecimiento.id, especieId: especieId),
+    );
+    if (creado == null || !mounted) return;
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => LotePage(sesion: widget.sesion, loteId: creado.lote.id),
+    ));
   }
 
   Future<void> _abrir(String animalId) async {
@@ -277,7 +301,7 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
           )),
         ),
         IconButton(
-          tooltip: 'Lotes: aves, patos y cerdos de engorde',
+          tooltip: 'Lotes (animales en grupo): aves, patos y cerdos de engorde',
           icon: const Icon(Icons.egg_outlined),
           onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
             builder: (_) => LotesPage(sesion: widget.sesion, establecimiento: widget.establecimiento),
@@ -318,7 +342,7 @@ class _EstablecimientoPageState extends State<EstablecimientoPage> {
           ? FloatingActionButton.extended(
               onPressed: _nuevo,
               icon: const Icon(Icons.add),
-              label: const Text('Nuevo animal'),
+              label: const Text('Agregar'),
             )
           : null,
       cuerpo: RefreshIndicator(

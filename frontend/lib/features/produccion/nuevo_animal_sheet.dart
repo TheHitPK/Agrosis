@@ -15,6 +15,7 @@ Future<AnimalDetalle?> mostrarNuevoAnimal(
   required ApiClient api,
   required String establecimientoId,
   required bool puedeCrearRodeos,
+  int? especieId,
 }) {
   return showModalBottomSheet<AnimalDetalle>(
     context: context,
@@ -22,16 +23,21 @@ Future<AnimalDetalle?> mostrarNuevoAnimal(
     useSafeArea: true,
     showDragHandle: true,
     constraints: const BoxConstraints(maxWidth: 600),
-    builder: (_) => _FormularioAnimal(api: api, establecimientoId: establecimientoId, puedeCrearRodeos: puedeCrearRodeos),
+    builder: (_) => _FormularioAnimal(
+        api: api, establecimientoId: establecimientoId, puedeCrearRodeos: puedeCrearRodeos, especieId: especieId),
   );
 }
 
 class _FormularioAnimal extends StatefulWidget {
-  const _FormularioAnimal({required this.api, required this.establecimientoId, required this.puedeCrearRodeos});
+  const _FormularioAnimal(
+      {required this.api, required this.establecimientoId, required this.puedeCrearRodeos, this.especieId});
 
   final ApiClient api;
   final String establecimientoId;
   final bool puedeCrearRodeos;
+
+  /// Ya elegida en "Agregar": no se vuelve a preguntar.
+  final int? especieId;
 
   @override
   State<_FormularioAnimal> createState() => _FormularioAnimalState();
@@ -48,7 +54,7 @@ class _FormularioAnimalState extends State<_FormularioAnimal> {
   final _costo = TextEditingController();
 
   Sexo _sexo = Sexo.h;
-  int _especieId = 1;
+  late int _especieId = widget.especieId ?? 1;
   Origen _origen = Origen.inventarioInicial;
   int? _razaId;
   String? _rodeoId;
@@ -154,6 +160,8 @@ class _FormularioAnimalState extends State<_FormularioAnimal> {
 
   static double? _numero(String s) => leerNumero(s);
 
+  static const _nombreEspecie = {1: 'bovino', 2: 'cerdo', 3: 'caprino', 4: 'ovino'};
+
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
@@ -168,9 +176,10 @@ class _FormularioAnimalState extends State<_FormularioAnimal> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('Nuevo animal', style: t.headlineSmall),
+              Text(widget.especieId == null ? 'Nuevo animal' : 'Nuevo ${_nombreEspecie[_especieId]}',
+                  style: t.headlineSmall),
               const SizedBox(height: AgroEspacio.l),
-              // Los cerdos de levante y engorde van por lote; aquí, el pie de cría (cerdas y verracos).
+              if (widget.especieId == null)
               SegmentedButton<int>(
                 segments: const [
                   ButtonSegment(value: 1, label: Text('Bovino')),
@@ -187,7 +196,7 @@ class _FormularioAnimalState extends State<_FormularioAnimal> {
               ),
               if (_especieId == 2) ...[
                 const SizedBox(height: AgroEspacio.xs),
-                Text('Cerdas y verracos de cría. Los lechones y cerdos de engorde se llevan por lote.',
+                Text('Uno por uno, con arete: cerdas, verracos o pocos cerdos. Los grupos de engorde van por lote.',
                     style: t.bodySmall),
               ],
               const SizedBox(height: AgroEspacio.m),

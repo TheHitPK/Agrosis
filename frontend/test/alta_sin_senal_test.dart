@@ -56,7 +56,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Sin animales activos'), findsOneWidget);
 
-    await tester.tap(find.text('Nuevo animal'));
+    await tester.tap(find.text('Agregar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Ganado'));
     await tester.pumpAndSettle();
     conectado = false; // se va la señal con el formulario abierto
     await tester.enterText(find.widgetWithText(TextFormField, 'Identificación'), 'v-77');

@@ -182,10 +182,13 @@ class _FilaLote extends StatelessWidget {
 
 /// Alta de un lote. Devuelve el lote creado, o null si se canceló o quedó en cola.
 class NuevoLoteSheet extends StatefulWidget {
-  const NuevoLoteSheet({super.key, required this.api, required this.establecimientoId});
+  const NuevoLoteSheet({super.key, required this.api, required this.establecimientoId, this.especieId});
 
   final ApiClient api;
   final String establecimientoId;
+
+  /// Ya elegida en "Agregar": no se vuelve a preguntar.
+  final int? especieId;
 
   @override
   State<NuevoLoteSheet> createState() => _NuevoLoteSheetState();
@@ -211,7 +214,12 @@ class _NuevoLoteSheetState extends State<NuevoLoteSheet> {
   @override
   void initState() {
     super.initState();
-    _cargarEspecies();
+    if (widget.especieId != null) {
+      _especie = widget.especieId;
+      _proposito = PropositoLote.para(_especie!).first;
+    } else {
+      _cargarEspecies();
+    }
   }
 
   @override
@@ -295,9 +303,12 @@ class _NuevoLoteSheetState extends State<NuevoLoteSheet> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('Nuevo lote', style: t.headlineSmall),
+              Text(widget.especieId == null ? 'Nuevo lote' : 'Nuevo lote de ${nombreAnimales(_especie!)}',
+                  style: t.headlineSmall),
               const SizedBox(height: AgroEspacio.l),
-              if (_especies == null && _error == null)
+              if (widget.especieId != null)
+                const SizedBox.shrink()
+              else if (_especies == null && _error == null)
                 const LinearProgressIndicator()
               else if (_especies != null)
                 Wrap(
